@@ -1,0 +1,135 @@
+name: Frontend DevSecOps CI
+
+# Lance la CI quand le frontend ou son workflow change.
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - "apps/frontend/**"
+      - ".github/workflows/frontend-ci.yml"
+  pull_request:
+    branches: [main]
+
+# Autorise uniquement la lecture du depot.
+permissions:
+  contents: read
+
+jobs:
+  # Job 1 : verifie l'environnement Node.js.
+  initialisation:
+    name: Initialisation Node.js
+    runs-on: ubuntu-latest
+
+    steps:
+      # Recupere le code du projet.
+      - name: Recuperer le code
+        uses: actions/checkout@v7
+
+      # Prepare Node.js pour notre application React.
+      - name: Preparer Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/frontend/package-lock.json
+
+      # Verifie la version installee.
+      - name: Verifier Node.js
+        run: node --version
+
+  # Job 2 : verifie les bonnes pratiques du code React.
+  lint:
+    name: Qualite du code React
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Recuperer le code
+        uses: actions/checkout@v7
+
+      - name: Preparer Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/frontend/package-lock.json
+
+      # Installe les dependances du frontend.
+      - name: Installer les dependances
+        working-directory: apps/frontend
+        run: npm ci
+
+      # Analyse le code avec Oxlint.
+      - name: Verifier le code avec Oxlint
+        working-directory: apps/frontend
+        run: npm run lint
+
+  # Job 3 : verifie que le frontend peut etre compile.
+  build:
+    name: Compilation React
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Recuperer le code
+        uses: actions/checkout@v7
+
+      - name: Preparer Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/frontend/package-lock.json
+
+      - name: Installer les dependances
+        working-directory: apps/frontend
+        run: npm ci
+
+      # Compile TypeScript et genere les fichiers React.
+      - name: Compiler le frontend
+        working-directory: apps/frontend
+        run: npm run build
+
+  # Job 4 : verifie le comportement des composants React.
+  tests:
+    name: Tests React
+    runs-on: ubuntu-latest
+
+    steps:
+      # Recupere le code du projet.
+      - name: Recuperer le code
+        uses: actions/checkout@v7
+
+      # Prepare Node.js pour lancer les tests.
+      - name: Preparer Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/frontend/package-lock.json
+
+      # Installe les dependances du frontend.
+      - name: Installer les dependances
+        working-directory: apps/frontend
+        run: npm ci
+
+      # Lance les tests Vitest.
+      - name: Executer les tests React
+        working-directory: apps/frontend
+        run: npm run test
+
+  # Job 5 : recherche les failles de securite dans le code React.
+  sast:
+    name: Securite du code React
+    runs-on: ubuntu-latest
+
+    container:
+      image: semgrep/semgrep
+
+    steps:
+      # Recupere le code du projet.
+      - name: Recuperer le code
+        uses: actions/checkout@v7
+
+      # Analyse le code React avec Semgrep.
+      # Bloque la CI si une erreur de securite est detectee.
+      - name: Scanner avec Semgrep
+        run: semgrep scan --config auto --severity ERROR --error apps/frontend
