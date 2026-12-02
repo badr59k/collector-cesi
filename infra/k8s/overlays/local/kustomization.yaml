@@ -12,6 +12,6 @@ replicas:
 
 # Ici on donne la version de l'image Docker a deployer.
 images:
-- digest: sha256:2a8ea6ec9144edf70e5f6b364f99a379edd9a99e975b4dfdee0c83dfedc1f514
+- digest: sha256:c7dd7508ac837b634644f122bd61abf6e680a997a109b77a0cae1f19177f0901
   name: ghcr.io/badr59k/collector-annonces
   newName: ghcr.io/badr59k/collector-annonces
