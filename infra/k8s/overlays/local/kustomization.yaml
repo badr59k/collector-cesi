@@ -2,16 +2,16 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
 resources:
-  - ../../base
-  - ../../policies
+- ../../base
+- ../../policies
 
 # Utilise 2 instances du backend en local.
 replicas:
-  - count: 2
-    name: annonces-service
+- count: 2
+  name: annonces-service
 
 # Ici on donne la version de l'image Docker a deployer.
 images:
-  - name: ghcr.io/badr59k/collector-annonces
-    newName: ghcr.io/badr59k/collector-annonces
-    newTag: sha-ae096fc365a1c0b50018bc696a1ffc2cfefec0c2
+- digest: sha256:499542b759eb9218b7b9248b37df57e0601361827d48b6ba6267a9e5cc3c5590
+  name: ghcr.io/badr59k/collector-annonces
+  newName: ghcr.io/badr59k/collector-annonces
