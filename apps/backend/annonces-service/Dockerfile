@@ -10,6 +10,9 @@ RUN chmod +x mvnw && ./mvnw package -DskipTests
 # Etape 2 : executer uniquement l'application
 FROM eclipse-temurin:21-jre-alpine-3.24
 
+# Mettre à jour les paquets système pour corriger les vulnérabilités.
+RUN apk upgrade --no-cache
+
 WORKDIR /app
 
 COPY --from=build /app/target/annonces-service-0.0.1-SNAPSHOT.jar app.jar
