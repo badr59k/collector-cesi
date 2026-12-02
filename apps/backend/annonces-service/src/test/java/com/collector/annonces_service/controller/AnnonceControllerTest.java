@@ -35,9 +35,9 @@ class AnnonceControllerTest {
         mockMvc.perform(get("/api/annonces/1"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(1))
-                .andExpect(jsonPath("$.titre").exists())
-                .andExpect(jsonPath("$.description").exists())
-                .andExpect(jsonPath("$.prix").exists())
-                .andExpect(jsonPath("$.statut").exists());
+                .andExpect(jsonPath("$.titre").value("Annonce sur les annonces Collector !"))
+                .andExpect(jsonPath("$.description").value("Annonce sur les annonces Collector !"))
+                .andExpect(jsonPath("$.prix").value(149.99))
+                .andExpect(jsonPath("$.statut").value("ok"));
     }
 }
