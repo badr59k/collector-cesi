@@ -55,6 +55,16 @@ spec:
             - name: PGDATA
               value: /var/lib/postgresql/data/pgdata
 
+          # Laisse le temps à PostgreSQL de démarrer.
+          startupProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+            periodSeconds: 5
+            failureThreshold: 24
+
           # Vérifie que PostgreSQL accepte les connexions.
           readinessProbe:
             exec:
