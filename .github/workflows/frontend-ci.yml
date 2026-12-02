@@ -133,3 +133,30 @@ jobs:
       # Bloque la CI si une erreur de securite est detectee.
       - name: Scanner avec Semgrep
         run: semgrep scan --config auto --severity ERROR --error apps/frontend
+
+  # Job 6 : verifie les vulnerabilites des dependances React.
+  sca:
+    name: Securite des dependances npm
+    runs-on: ubuntu-latest
+
+    steps:
+      # Recupere le code du projet.
+      - name: Recuperer le code
+        uses: actions/checkout@v7
+
+      # Recherche les vulnerabilites hautes et critiques.
+      # Bloque la CI si une vulnerabilite est detectee.
+      - name: Scanner les dependances avec Trivy
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: apps/frontend
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          format: table
+
+      # Affiche un bilan complementaire des dependances npm.
+      - name: Verifier les dependances avec npm audit
+        working-directory: apps/frontend
+        run: npm audit --audit-level=high
