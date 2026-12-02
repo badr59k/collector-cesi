@@ -1,0 +1,43 @@
+apiVersion: policies.kyverno.io/v1
+kind: NamespacedImageValidatingPolicy
+
+metadata:
+  name: verify-collector-images
+  namespace: collector
+
+spec:
+  # Laisse plus de temps à la vérification des signatures.
+  webhookConfiguration:
+    timeoutSeconds: 30
+  # Signale les erreurs sans bloquer les déploiements.
+  validationActions:
+    - Audit
+
+  # Vérifie les images lors de la création des pods.
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+
+  # Contrôle uniquement l'image de notre backend.
+  matchImageReferences:
+    - glob: "ghcr.io/badr59k/collector-annonces*"
+
+  # Accepte les signatures de notre workflow GitHub Actions.
+  attestors:
+    - name: cosign
+      cosign:
+        keyless:
+          identities:
+            - subject: "https://github.com/badr59k/collector-cesi/.github/workflows/backend-ci.yml@refs/heads/main"
+              issuer: "https://token.actions.githubusercontent.com"
+
+  # Vérifie que l'image possède une signature valide.
+  validations:
+    - expression: >-
+        images.containers.map(image,
+          verifyImageSignatures(image, [attestors.cosign])
+        ).all(result, result > 0)
+      message: "Image Collector non signee par notre pipeline GitHub Actions"
