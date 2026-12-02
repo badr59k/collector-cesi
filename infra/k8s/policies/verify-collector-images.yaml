@@ -11,7 +11,7 @@ spec:
     timeoutSeconds: 30
   # Signale les erreurs sans bloquer les déploiements.
   validationActions:
-    - Audit
+    - Deny
 
   # Vérifie les images lors de la création des pods.
   matchConstraints:
