@@ -267,15 +267,22 @@ jobs:
         env:
           IMAGE_NAME: ${{ matrix.image }}
 
-      # Transmet la version publiee au job GitOps.
+      # Transmet le digest de l'image signée au job GitOps.
       - name: Exporter la reference Docker
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           IMAGE_NAME: ${{ matrix.image }}
           SERVICE_NAME: ${{ matrix.service }}
         run: |
+          set -euo pipefail
+
+          IMAGE="ghcr.io/badr59k/${IMAGE_NAME}:sha-${GITHUB_SHA}"
+          DIGEST=$(docker buildx imagetools inspect "$IMAGE" --format '{{.Manifest.Digest}}')
+
+          test -n "$DIGEST"
+
           mkdir -p reports/images
-          echo "ghcr.io/badr59k/${IMAGE_NAME}:sha-${GITHUB_SHA}" \
+          echo "ghcr.io/badr59k/${IMAGE_NAME}@${DIGEST}" \
             > "reports/images/${SERVICE_NAME}.txt"
 
       # Conserve la reference pour le job suivant.
@@ -339,8 +346,8 @@ jobs:
           for fichier in "${fichiers[@]}"; do
             IMAGE=$(cat "$fichier")
 
-            # Recupere le nom de l'image sans son tag.
-            NOM_IMAGE="${IMAGE%:*}"
+            # Recupere le nom de l'image sans son digest.
+            NOM_IMAGE="${IMAGE%@*}"
 
             echo "Mise a jour de ${NOM_IMAGE}"
             kustomize edit set image "${NOM_IMAGE}=${IMAGE}"
