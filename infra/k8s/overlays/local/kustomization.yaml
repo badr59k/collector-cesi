@@ -13,4 +13,4 @@ replicas:
 images:
 - name: ghcr.io/badr59k/collector-annonces
   newName: ghcr.io/badr59k/collector-annonces
-  newTag: sha-5793938d715626d456d1db820b3c95eea8fb698b
+  newTag: sha-ae096fc365a1c0b50018bc696a1ffc2cfefec0c2
