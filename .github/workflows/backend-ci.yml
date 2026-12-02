@@ -300,6 +300,12 @@ jobs:
     runs-on: ubuntu-latest
     needs: docker-security
 
+    # Une seule mise a jour de la PR de deploiement a la fois.
+    # Une execution recente remplace celle encore en cours.
+    concurrency:
+      group: collector-deploiement
+      cancel-in-progress: false
+
     # Execute uniquement apres un push sur main.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
 
@@ -353,8 +359,31 @@ jobs:
             kustomize edit set image "${NOM_IMAGE}=${IMAGE}"
           done
 
+      # Evite de proposer une ancienne version de l'application.
+      - name: Verifier que la version est toujours la plus recente
+        id: verifier-version
+        run: |
+          set -euo pipefail
+
+          DERNIER_COMMIT=$(git ls-remote origin refs/heads/main | cut -f1)
+
+          if [ -z "$DERNIER_COMMIT" ]; then
+            echo "Impossible de recuperer le dernier commit de main."
+            exit 1
+          fi
+
+          if [ "$GITHUB_SHA" != "$DERNIER_COMMIT" ]; then
+            echo "Une version plus recente existe sur main."
+            echo "Deploiement de cette ancienne version ignore."
+            echo "a_deployer=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "La version est toujours la plus recente."
+            echo "a_deployer=true" >> "$GITHUB_OUTPUT"
+          fi
+
       # Cree une seule PR contenant les nouvelles versions.
       - name: Creer la PR de deploiement
+        if: steps.verifier-version.outputs.a_deployer == 'true'
         uses: peter-evans/create-pull-request@v7
         with:
           token: ${{ secrets.COLLECTOR_DEPLOY_TOKEN }}
