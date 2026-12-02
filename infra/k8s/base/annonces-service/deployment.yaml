@@ -56,6 +56,18 @@ spec:
             - name: MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED
               value: "true"
 
+            # Verifie aussi PostgreSQL avant de recevoir du trafic.
+            - name: MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE
+              value: "readinessState,db"
+
+          # Laisse le temps à Spring Boot de démarrer.
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: 8080
+            periodSeconds: 5
+            failureThreshold: 24
+
           # Vérifie si Spring Boot peut recevoir des requêtes.
           readinessProbe:
             httpGet:
