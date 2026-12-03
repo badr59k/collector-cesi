@@ -318,3 +318,126 @@ jobs:
           cosign verify "ghcr.io/badr59k/collector-frontend@${DIGEST}" \
             --certificate-identity="https://github.com/badr59k/collector-cesi/.github/workflows/frontend-ci.yml@refs/heads/main" \
             --certificate-oidc-issuer="https://token.actions.githubusercontent.com"
+
+      # Prepare la reference immuable de l'image signee pour GitOps.
+      - name: Exporter la reference Docker frontend
+        run: |
+          set -euo pipefail
+
+          IMAGE="ghcr.io/badr59k/collector-frontend:sha-${GITHUB_SHA}"
+
+          # Recuperer le digest de l'image publiee.
+          DIGEST=$(docker buildx imagetools inspect "$IMAGE" --format '{{.Manifest.Digest}}')
+
+          test -n "$DIGEST"
+
+          mkdir -p reports/images
+
+          # Conserver la reference exacte de l'image signee.
+          echo "ghcr.io/badr59k/collector-frontend@${DIGEST}" \
+            > reports/images/frontend.txt
+
+      # Transmettre la reference au prochain job GitOps.
+      - name: Sauvegarder la reference Docker frontend
+        uses: actions/upload-artifact@v4
+        with:
+          name: image-frontend
+          path: reports/images/frontend.txt
+          if-no-files-found: error
+
+  # Job 10 : propose le deploiement de la nouvelle image frontend.
+  mise-a-jour-image:
+    name: Proposer le deploiement frontend
+    runs-on: ubuntu-latest
+
+    # Attend la publication et la verification de la signature.
+    needs: publication-signature
+
+    # Executer uniquement apres un push sur main.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+
+    # Eviter les executions GitOps concurrentes avec le backend.
+    concurrency:
+      group: collector-deploiement
+      cancel-in-progress: false
+
+    steps:
+      # Recuperer le depot avec le token autorise a creer des PR.
+      - name: Recuperer le code
+        uses: actions/checkout@v7
+        with:
+          token: ${{ secrets.COLLECTOR_DEPLOY_TOKEN }}
+
+      # Recuperer le digest signe du frontend.
+      - name: Recuperer la reference Docker
+        uses: actions/download-artifact@v8
+        with:
+          name: image-frontend
+          path: reports/images
+
+      # Installer Kustomize pour modifier l'image Kubernetes.
+      - name: Installer Kustomize
+        run: |
+          set -euo pipefail
+
+          KUSTOMIZE_VERSION=5.7.1
+
+          curl -fsSL \
+            "https://raw.githubusercontent.com/kubernetes-sigs/kustomize/master/hack/install_kustomize.sh" \
+            | bash -s -- "${KUSTOMIZE_VERSION}"
+
+          sudo mv kustomize /usr/local/bin/kustomize
+          kustomize version
+
+      # Mettre a jour le digest Docker dans Kustomize.
+      - name: Mettre a jour l'image frontend
+        working-directory: infra/k8s/overlays/local
+        run: |
+          set -euo pipefail
+
+          IMAGE=$(cat "$GITHUB_WORKSPACE/reports/images/frontend.txt")
+
+          # Verifier que la reference est bien celle du frontend.
+          [[ "$IMAGE" == ghcr.io/badr59k/collector-frontend@sha256:* ]]
+
+          # Modifier uniquement l'image frontend.
+          kustomize edit set image \
+            "ghcr.io/badr59k/collector-frontend=${IMAGE}"
+
+      # Ne pas proposer une version devenue obsolete.
+      - name: Verifier que la version est toujours la plus recente
+        id: verifier-version
+        run: |
+          set -euo pipefail
+
+          DERNIER_COMMIT=$(git ls-remote origin refs/heads/main | cut -f1)
+
+          test -n "$DERNIER_COMMIT"
+
+          if [ "$GITHUB_SHA" != "$DERNIER_COMMIT" ]; then
+            echo "Une version plus recente existe sur main."
+            echo "a_deployer=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "a_deployer=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Proposer une PR au lieu de modifier directement main.
+      - name: Creer la PR de deploiement
+        if: steps.verifier-version.outputs.a_deployer == 'true'
+        uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ secrets.COLLECTOR_DEPLOY_TOKEN }}
+          add-paths: infra/k8s/overlays/local/kustomization.yaml
+          branch: deploy/collector-images
+          base: main
+          delete-branch: true
+          commit-message: "ci(frontend): mettre a jour l'image Docker"
+          title: "ci: deploiement des nouvelles images Collector"
+          body: |
+            PR generee automatiquement par GitHub Actions.
+
+            Mise a jour de l'image Docker frontend apres
+            validation des tests, scans de securite et
+            verification de la signature Cosign.
+
+            Le deploiement necessite une validation humaine.
