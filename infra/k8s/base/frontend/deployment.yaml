@@ -1,0 +1,83 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: collector-frontend
+  namespace: collector
+
+spec:
+  replicas: 1
+
+  selector:
+    matchLabels:
+      app: collector-frontend
+
+  template:
+    metadata:
+      labels:
+        app: collector-frontend
+
+    spec:
+      # Le frontend n'a pas besoin de l'API Kubernetes.
+      automountServiceAccountToken: false
+
+      # Executer Nginx sans les privileges root.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+
+      containers:
+        - name: collector-frontend
+
+          # Image temporaire : sera remplacee par le digest signe.
+          image: ghcr.io/badr59k/collector-frontend:sha-6121db51c9ce10342d11771793a99079791df91c
+          imagePullPolicy: IfNotPresent
+
+          ports:
+            - name: http
+              containerPort: 8080
+
+          # Verifie que Nginx peut recevoir du trafic.
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 8080
+            initialDelaySeconds: 3
+            periodSeconds: 10
+
+          # Redemarre le conteneur si Nginx ne repond plus.
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 20
+
+          # Limiter la consommation des ressources.
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+
+          # Limiter les privileges du conteneur.
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+
+          # Nginx a besoin d'un dossier temporaire en ecriture.
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 50Mi

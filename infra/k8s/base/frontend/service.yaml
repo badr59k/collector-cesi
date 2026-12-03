@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: collector-frontend
+  namespace: collector
+
+spec:
+  type: ClusterIP
+
+  selector:
+    app: collector-frontend
+
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080

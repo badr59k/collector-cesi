@@ -3,3 +3,4 @@ kind: Kustomization
 
 resources:
   - verify-collector-images.yaml
+  - verify-collector-frontend.yaml

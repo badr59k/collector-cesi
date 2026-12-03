@@ -10,8 +10,12 @@ replicas:
 - count: 2
   name: annonces-service
 
-# Ici on donne la version de l'image Docker a deployer.
+# Images Docker signees et deployees par digest SHA-256.
 images:
-- digest: sha256:c7dd7508ac837b634644f122bd61abf6e680a997a109b77a0cae1f19177f0901
-  name: ghcr.io/badr59k/collector-annonces
-  newName: ghcr.io/badr59k/collector-annonces
+  - name: ghcr.io/badr59k/collector-annonces
+    newName: ghcr.io/badr59k/collector-annonces
+    digest: sha256:c7dd7508ac837b634644f122bd61abf6e680a997a109b77a0cae1f19177f0901
+
+  - name: ghcr.io/badr59k/collector-frontend
+    newName: ghcr.io/badr59k/collector-frontend
+    digest: sha256:d3997e336ab72dc4253e2517a417ae5e3d64b076232bc1535d8776e82741439f
