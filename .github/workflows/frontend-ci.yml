@@ -160,3 +160,46 @@ jobs:
       - name: Verifier les dependances avec npm audit
         working-directory: apps/frontend
         run: npm audit --audit-level=high
+
+  # Job 7 : verifie les bonnes pratiques du Dockerfile frontend.
+  hadolint:
+    name: Qualite du Dockerfile React
+    runs-on: ubuntu-latest
+
+    steps:
+      # Recupere le code du projet.
+      - name: Recuperer le code
+        uses: actions/checkout@v7
+
+      # Analyse notre Dockerfile avec Hadolint.
+      - name: Verifier le Dockerfile
+        uses: hadolint/hadolint-action@v3.3.0
+        with:
+          dockerfile: apps/frontend/Dockerfile
+          failure-threshold: warning
+
+  # Job 8 : construit et analyse la securite de l'image Docker React.
+  docker-security:
+    name: Securite de l'image Docker React
+    runs-on: ubuntu-latest
+
+    steps:
+      # Recupere le code du projet.
+      - name: Recuperer le code
+        uses: actions/checkout@v7
+
+      # Construit l'image Docker du frontend.
+      - name: Construire l'image Docker
+        run: docker build -t collector-frontend:ci ./apps/frontend
+
+      # Recherche les vulnerabilites de l'image complete.
+      # Bloque la CI pour les vulnerabilites HIGH ou CRITICAL.
+      - name: Scanner l'image avec Trivy
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: collector-frontend:ci
+          scan-type: image
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          format: table
