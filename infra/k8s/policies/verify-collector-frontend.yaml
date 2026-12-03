@@ -1,0 +1,43 @@
+apiVersion: policies.kyverno.io/v1
+kind: NamespacedImageValidatingPolicy
+
+metadata:
+  name: verify-collector-frontend
+  namespace: collector
+
+spec:
+  # Bloquer les images dont la signature est invalide.
+  validationActions:
+    - Deny
+
+  webhookConfiguration:
+    timeoutSeconds: 30
+
+  # Controler les Pods lors de leur creation.
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+
+  # Cibler uniquement l'image Docker du frontend.
+  matchImageReferences:
+    - glob: "ghcr.io/badr59k/collector-frontend*"
+
+  # Accepter uniquement la signature de notre CI frontend.
+  attestors:
+    - name: cosign
+      cosign:
+        keyless:
+          identities:
+            - subject: "https://github.com/badr59k/collector-cesi/.github/workflows/frontend-ci.yml@refs/heads/main"
+              issuer: "https://token.actions.githubusercontent.com"
+
+  # Refuser une image sans signature valide.
+  validations:
+    - expression: >-
+        images.containers.map(image,
+          verifyImageSignatures(image, [attestors.cosign])
+        ).all(result, result > 0)
+      message: "Image frontend Collector non signee par notre pipeline GitHub Actions"

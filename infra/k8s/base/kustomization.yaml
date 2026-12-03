@@ -5,6 +5,8 @@ resources:
   - namespace.yaml
   - annonces-service/deployment.yaml
   - annonces-service/service.yaml
+  - frontend/deployment.yaml
+  - frontend/service.yaml
   - postgres/service.yaml
   - postgres/statefulset.yaml
   - postgres/sealed-secret.yaml
