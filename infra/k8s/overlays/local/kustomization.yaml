@@ -11,11 +11,11 @@ replicas:
   name: annonces-service
 
 # Images Docker signees et deployees par digest SHA-256.
-images:
-  - name: ghcr.io/badr59k/collector-annonces
-    newName: ghcr.io/badr59k/collector-annonces
-    digest: sha256:c7dd7508ac837b634644f122bd61abf6e680a997a109b77a0cae1f19177f0901
 
-  - name: ghcr.io/badr59k/collector-frontend
-    newName: ghcr.io/badr59k/collector-frontend
-    digest: sha256:d3997e336ab72dc4253e2517a417ae5e3d64b076232bc1535d8776e82741439f
+images:
+- digest: sha256:1d2e0022acd9f26488d737f95e4f4fa2b43dfefedfb3489ef0e084d45ea077ef
+  name: ghcr.io/badr59k/collector-annonces
+  newName: ghcr.io/badr59k/collector-annonces
+- digest: sha256:5b40d691b4242085803b4c189d1ab2f7981dfc91f350f834534726359e0b01e9
+  name: ghcr.io/badr59k/collector-frontend
+  newName: ghcr.io/badr59k/collector-frontend
