@@ -1,32 +1,33 @@
-# React + TypeScript + Vite
+# Collector.shop · Frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+Front React 19 + TypeScript + Vite, direction artistique « Fanzine » (jaune, noir, rose).
 
-Currently, two official plugins are available:
+## Lancer
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `oxlint-tsgolint` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```bash
+npm ci
+npm run dev      # http://localhost:5173
+npm run lint     # Oxlint
+npm run test     # Vitest + Testing Library
+npm run build    # tsc + build de production dans dist/
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+## Organisation
+
+| Dossier | Contenu |
+|---|---|
+| `src/styles/theme.css` | Variables de la charte (couleurs, polices, bordures) et classes utilitaires |
+| `src/components/` | En-tête, pied, navigation de l'espace, carte article, icônes |
+| `src/pages/` | Les 9 écrans : accueil, article, paiement, espace, messagerie, préférences, vendre, admin, connexion |
+| `src/lib/regles.ts` | Règles métier : commission 5 %, détection des coordonnées, contrôle d'une annonce |
+| `src/lib/router.ts` | Routeur par hash (`#/vendre`), sans dépendance ni configuration Nginx |
+| `src/data/catalogue.ts` | Données d'exemple, à remplacer par les appels à `annonces-service` |
+
+## Choix techniques
+
+- **Routage par hash** : l'image Nginx sert `index.html` tel quel, aucune règle de réécriture n'est nécessaire.
+- **Polices auto-hébergées** (`@fontsource`) : pas d'appel à Google Fonts, compatible avec une CSP stricte et le RGPD.
+- **Accessibilité** : lien d'évitement, libellés sur tous les champs, `aria-pressed`/`aria-selected` sur les boutons à état,
+  `prefers-reduced-motion` respecté (bandeau figé, cartes redressées).
+- **Sécurité** : le blocage des coordonnées dans le chat et le contrôle des annonces sont faits côté front pour guider
+  l'utilisateur, mais doivent être refaits côté back-end, seul endroit de confiance.
