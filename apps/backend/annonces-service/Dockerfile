@@ -3,6 +3,12 @@ FROM eclipse-temurin:21-jdk AS build
 
 WORKDIR /app
 
+# Installer unzip pour permettre au Maven Wrapper
+# d'extraire la distribution Maven au format ZIP.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends unzip \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY . .
 
 RUN chmod +x mvnw && ./mvnw package -DskipTests
