@@ -5,6 +5,7 @@ WORKDIR /app
 
 # Installer unzip pour permettre au Maven Wrapper
 # d'extraire la distribution Maven au format ZIP.
+# hadolint ignore=DL3008
 RUN apt-get update \
     && apt-get install -y --no-install-recommends unzip \
     && rm -rf /var/lib/apt/lists/*
