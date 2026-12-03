@@ -1,5 +1,5 @@
 # GitOps
 
-**À quoi ça sert ?** c'est une approche de déploiement dans laquelle Git sert de source de vérité pour la configuration de l'infrastructure et des applications. Un outil compare l'état réel du système avec l'état déclaré dans Git et applique les changements nécessaires.
+**À quoi ça sert ?** Fait de Git la source de vérité de la configuration de déploiement. Les changements d'infrastructure sont relus et historisés comme du code.
 
-**Dans Collector :** on utilise GitOps avec Argo CD. Après la validation du code, notre pipeline propose une Pull Request pour mettre à jour la version de l'image Docker dans les manifests Kubernetes. Une fois cette PR fusionnée dans main, Argo CD synchronise automatiquement les changements avec notre cluster.
+**Dans Collector :** les pipelines proposent une Pull Request GitOps pour mettre à jour le digest SHA-256 des images dans `infra/k8s/overlays/local/kustomization.yaml`. Les branches `deploy/collector-frontend` et `deploy/collector-backend` sont séparées. Après validation humaine et fusion sur `main`, Argo CD synchronise automatiquement les manifests. Les jobs vérifient qu'aucun commit plus récent concernant leur application ne rend l'image obsolète.

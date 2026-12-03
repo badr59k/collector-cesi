@@ -1,5 +1,5 @@
 # Trivy
 
-**À quoi ça sert ?** Permet de rechercher des vulnérabilités connues dans les dépendances et les images Docker.
+**À quoi ça sert ?** Recherche des vulnérabilités connues et d'autres problèmes de sécurité dans les dépendances, images et configurations.
 
-**Dans Collector :** Nous l’utilisons pour qu'il check les dépendances Maven de notre backend mais aussi notre image Docker après sa construction. Si une vulnérabilité HIGH ou CRITICAL est détectée, alors la pipeline GitHub Actions échoue.
+**Dans Collector :** les deux pipelines analysent les dépendances et les images Docker. Les scans d'images bloquent la publication en cas de vulnérabilités HIGH ou CRITICAL détectées selon les critères configurés dans les workflows. Des contrôles Kubernetes sont également exécutés dans le pipeline backend.
