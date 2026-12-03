@@ -9,6 +9,9 @@ on:
       - ".github/workflows/backend-ci.yml"
   pull_request:
     branches: [main]
+    paths:
+      - "apps/backend/**"
+      - ".github/workflows/backend-ci.yml"
 
 # Le workflow a seulement besoin de lire le dépôt donc permission en lecture uniquement.
 permissions:
@@ -375,7 +378,7 @@ jobs:
     # Une seule mise a jour de la PR de deploiement a la fois.
     # Une seconde execution attend la fin de celle en cours.
     concurrency:
-      group: collector-deploiement
+      group: collector-deploiement-backend
       cancel-in-progress: false
 
     # Execute uniquement apres un push sur main.
@@ -387,6 +390,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           token: ${{ secrets.COLLECTOR_DEPLOY_TOKEN }}
+          fetch-depth: 0
 
       # Recupere les references Docker generees par le job 8.
       - name: Recuperer les references Docker
@@ -431,25 +435,22 @@ jobs:
             kustomize edit set image "${NOM_IMAGE}=${IMAGE}"
           done
 
-      # Evite de proposer une ancienne version de l'application.
+      # Verifier les commits plus recents du service.
       - name: Verifier que la version est toujours la plus recente
         id: verifier-version
         run: |
           set -euo pipefail
 
-          DERNIER_COMMIT=$(git ls-remote origin refs/heads/main | cut -f1)
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
 
-          if [ -z "$DERNIER_COMMIT" ]; then
-            echo "Impossible de recuperer le dernier commit de main."
-            exit 1
-          fi
+          # Ignorer les commits des autres applications.
+          PLUS_RECENT=$(git rev-list -1 "${GITHUB_SHA}..origin/main" -- apps/backend/ .github/workflows/backend-ci.yml)
 
-          if [ "$GITHUB_SHA" != "$DERNIER_COMMIT" ]; then
-            echo "Une version plus recente existe sur main."
-            echo "Deploiement de cette ancienne version ignore."
+          if [ -n "$PLUS_RECENT" ]; then
+            echo "Une version plus recente du service existe."
             echo "a_deployer=false" >> "$GITHUB_OUTPUT"
           else
-            echo "La version est toujours la plus recente."
+            echo "Cette version est toujours la plus recente."
             echo "a_deployer=true" >> "$GITHUB_OUTPUT"
           fi
 
@@ -460,11 +461,11 @@ jobs:
         with:
           token: ${{ secrets.COLLECTOR_DEPLOY_TOKEN }}
           add-paths: infra/k8s/overlays/local/kustomization.yaml
-          branch: deploy/collector-images
+          branch: deploy/collector-backend
           base: main
           delete-branch: true
           commit-message: "ci: mise a jour des images Docker Collector"
-          title: "ci: deploiement des nouvelles images Collector"
+          title: "ci(backend): deploiement des images Collector"
           body: |
             PR generee automatiquement par GitHub Actions.
 
