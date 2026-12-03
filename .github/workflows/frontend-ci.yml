@@ -183,6 +183,16 @@ jobs:
     name: Securite de l'image Docker React
     runs-on: ubuntu-latest
 
+    # Attend les controles de qualite, de tests et de securite.
+    needs:
+      - initialisation
+      - lint
+      - build
+      - tests
+      - sast
+      - sca
+      - hadolint
+
     steps:
       # Recupere le code du projet.
       - name: Recuperer le code
@@ -213,3 +223,98 @@ jobs:
           format: cyclonedx-json
           output-file: sbom-frontend.cdx.json
           artifact-name: collector-frontend-sbom
+
+      # Exporte uniquement l'image deja analysee par Trivy.
+      # Cette etape s'execute seulement apres un merge sur main.
+      - name: Exporter l'image Docker analysee
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          mkdir -p reports/docker
+          docker save collector-frontend:ci -o reports/docker/frontend.tar
+
+      # Transmet cette meme image au futur job de publication.
+      - name: Sauvegarder l'image Docker analysee
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: docker-frontend
+          path: reports/docker/frontend.tar
+          retention-days: 1
+          if-no-files-found: error
+
+  # Job 9 : publie et signe l'image Docker frontend validee.
+  publication-signature:
+    name: Publication et signature du frontend
+    runs-on: ubuntu-latest
+
+    # Attend que tous les controles Docker soient reussis.
+    needs: docker-security
+
+    # Publie uniquement apres un push sur main, jamais sur une PR.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+
+    # Autorisations necessaires pour GHCR et Cosign.
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+
+    steps:
+      # Recuperer exactement l'image analysee par Trivy.
+      - name: Recuperer l'image Docker analysee
+        uses: actions/download-artifact@v8
+        with:
+          name: docker-frontend
+          path: reports/docker
+
+      # Charger l'image dans Docker sans la reconstruire.
+      - name: Charger l'image Docker
+        run: docker load -i reports/docker/frontend.tar
+
+      # Installer Cosign pour signer notre image.
+      - name: Installer Cosign
+        uses: sigstore/cosign-installer@v4.0.0
+
+      # Se connecter au registre GitHub Container Registry.
+      - name: Connexion a GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Publier l'image avec un tag correspondant au commit Git.
+      - name: Publier l'image frontend sur GHCR
+        run: |
+          IMAGE="ghcr.io/badr59k/collector-frontend:sha-${GITHUB_SHA}"
+
+          docker tag collector-frontend:ci "$IMAGE"
+          docker push "$IMAGE"
+
+      # Signer le digest SHA-256 de l'image publiee.
+      - name: Signer l'image avec Cosign
+        run: |
+          set -euo pipefail
+
+          IMAGE="ghcr.io/badr59k/collector-frontend:sha-${GITHUB_SHA}"
+
+          DIGEST=$(docker buildx imagetools inspect "$IMAGE" --format '{{.Manifest.Digest}}')
+
+          test -n "$DIGEST"
+
+          cosign sign --yes "ghcr.io/badr59k/collector-frontend@${DIGEST}"
+
+      # Verifier que la signature provient bien de notre workflow.
+      - name: Verifier la signature Cosign
+        run: |
+          set -euo pipefail
+
+          IMAGE="ghcr.io/badr59k/collector-frontend:sha-${GITHUB_SHA}"
+
+          DIGEST=$(docker buildx imagetools inspect "$IMAGE" --format '{{.Manifest.Digest}}')
+
+          test -n "$DIGEST"
+
+          cosign verify "ghcr.io/badr59k/collector-frontend@${DIGEST}" \
+            --certificate-identity="https://github.com/badr59k/collector-cesi/.github/workflows/frontend-ci.yml@refs/heads/main" \
+            --certificate-oidc-issuer="https://token.actions.githubusercontent.com"
