@@ -203,3 +203,13 @@ jobs:
           severity: HIGH,CRITICAL
           exit-code: "1"
           format: table
+
+      # Genere la liste des composants de notre image Docker.
+      # Le rapport SBOM est conserve dans les artefacts GitHub Actions.
+      - name: Generer le SBOM avec Syft
+        uses: anchore/sbom-action@v0
+        with:
+          image: collector-frontend:ci
+          format: cyclonedx-json
+          output-file: sbom-frontend.cdx.json
+          artifact-name: collector-frontend-sbom
