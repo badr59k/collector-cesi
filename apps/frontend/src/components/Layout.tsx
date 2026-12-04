@@ -3,10 +3,21 @@ import type { Article } from "../data/catalogue";
 import { formaterPrix } from "../lib/regles";
 import { lien, type Route } from "../lib/router";
 import { Icone } from "./Icone";
+import { keycloak } from "../lib/keycloak";
 
-export function Logo({ taille = 38, couleur }: { taille?: number; couleur?: string }) {
+export function Logo({
+  taille = 38,
+  couleur,
+}: {
+  taille?: number;
+  couleur?: string;
+}) {
   return (
-    <a href={lien("accueil")} className="disp logo" style={{ fontSize: taille, color: couleur }}>
+    <a
+      href={lien("accueil")}
+      className="disp logo"
+      style={{ fontSize: taille, color: couleur }}
+    >
       COLLECTOR<span className="point">.</span>SHOP
     </a>
   );
@@ -29,22 +40,41 @@ export function ChoixLangue({ id = "langue" }: { id?: string }) {
 }
 
 export function NavCompte() {
+  const estConnecte = keycloak.authenticated === true;
+
   return (
     <nav aria-label="Compte" className="row">
-      <a href={lien("vendre")} className="btn btn-rose">
-        Vendre
-      </a>
-      <a href={lien("espace")} className="btn-icone" aria-label="Notifications, 3 non lues">
-        <Icone nom="cloche" taille={22} />
-        <span className="compteur">3</span>
-      </a>
-      <a href={lien("messagerie")} className="btn-icone" aria-label="Messages, 2 non lus">
-        <Icone nom="bulle" taille={22} />
-        <span className="compteur">2</span>
-      </a>
-      <a href={lien("espace")} className="avatar" aria-label="Mon espace">
-        BK
-      </a>
+      {estConnecte ? (
+        <>
+          <a href={lien("vendre")} className="btn btn-rose">
+            Vendre
+          </a>
+
+          <a href={lien("espace")} className="avatar" aria-label="Mon espace">
+            {keycloak.tokenParsed?.preferred_username
+              ?.toString()
+              .slice(0, 2)
+              .toUpperCase() ?? "US"}
+          </a>
+
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              void keycloak.logout({
+                redirectUri: `${window.location.origin}/#/`,
+              });
+            }}
+          >
+            Déconnexion
+          </button>
+        </>
+      ) : (
+        <a href={lien("connexion")} className="btn btn-rose">
+          Se connecter
+        </a>
+      )}
+
       <ChoixLangue />
     </nav>
   );
@@ -55,11 +85,20 @@ export function Entete() {
     <header className="entete">
       <div className="wrap row entete-in">
         <Logo />
-        <form role="search" className="recherche" onSubmit={(e) => e.preventDefault()}>
+        <form
+          role="search"
+          className="recherche"
+          onSubmit={(e) => e.preventDefault()}
+        >
           <label htmlFor="recherche" className="sr-only">
             Rechercher un objet
           </label>
-          <input id="recherche" className="champ" type="search" placeholder="Boba Fett, Jordan 1, VHS Disney…" />
+          <input
+            id="recherche"
+            className="champ"
+            type="search"
+            placeholder="Boba Fett, Jordan 1, VHS Disney…"
+          />
           <button type="submit" className="btn">
             Fouiller
           </button>
@@ -95,7 +134,15 @@ export function Page({ children }: { children: ReactNode }) {
   );
 }
 
-export function Photo({ libelle, format = "1 / 1", style }: { libelle?: string; format?: string; style?: CSSProperties }) {
+export function Photo({
+  libelle,
+  format = "1 / 1",
+  style,
+}: {
+  libelle?: string;
+  format?: string;
+  style?: CSSProperties;
+}) {
   return (
     <div className="ph" style={{ aspectRatio: format, ...style }}>
       {libelle ? <span>{libelle}</span> : null}
@@ -103,7 +150,12 @@ export function Photo({ libelle, format = "1 / 1", style }: { libelle?: string; 
   );
 }
 
-const ENTREES_ESPACE: Array<{ route?: Route; libelle: string; badge?: string; rose?: boolean }> = [
+const ENTREES_ESPACE: Array<{
+  route?: Route;
+  libelle: string;
+  badge?: string;
+  rose?: boolean;
+}> = [
   { route: "espace", libelle: "Tableau de bord" },
   { libelle: "Mes achats" },
   { libelle: "Mes ventes" },
@@ -119,19 +171,37 @@ export function NavEspace({ actif }: { actif: Route }) {
   return (
     <nav aria-label="Mon espace" className="snav nav">
       {ENTREES_ESPACE.map((e) => (
-        <a key={e.libelle} href={e.route ? lien(e.route) : "#/espace"} aria-current={e.route === actif ? "page" : undefined}>
+        <a
+          key={e.libelle}
+          href={e.route ? lien(e.route) : "#/espace"}
+          aria-current={e.route === actif ? "page" : undefined}
+        >
           {e.libelle}
-          {e.badge ? <span className={e.rose ? "tag tag-rose" : "tag tag-blanc"}>{e.badge}</span> : null}
+          {e.badge ? (
+            <span className={e.rose ? "tag tag-rose" : "tag tag-blanc"}>
+              {e.badge}
+            </span>
+          ) : null}
         </a>
       ))}
     </nav>
   );
 }
 
-export function CarteArticle({ article, etiquette }: { article: Article; etiquette?: string }) {
-  const enBaisse = article.ancienPrix !== undefined && article.ancienPrix > article.prix;
+export function CarteArticle({
+  article,
+  etiquette,
+}: {
+  article: Article;
+  etiquette?: string;
+}) {
+  const enBaisse =
+    article.ancienPrix !== undefined && article.ancienPrix > article.prix;
   return (
-    <article className="box carte card-tilt" style={{ transform: `rotate(${article.inclinaison}deg)` }}>
+    <article
+      className="box carte card-tilt"
+      style={{ transform: `rotate(${article.inclinaison}deg)` }}
+    >
       <a href={lien("article")} className="carte-lien">
         <Photo libelle={article.photo} format={article.format} />
         <div className="carte-corps">
@@ -144,24 +214,41 @@ export function CarteArticle({ article, etiquette }: { article: Article; etiquet
                 Vérifié
               </span>
             )}
-            {enBaisse ? <span className="tag tag-rose">Prix en baisse</span> : null}
+            {enBaisse ? (
+              <span className="tag tag-rose">Prix en baisse</span>
+            ) : null}
           </div>
-          <h3 style={{ fontSize: 15, fontWeight: 700, lineHeight: 1.25 }}>{article.titre}</h3>
+          <h3 style={{ fontSize: 15, fontWeight: 700, lineHeight: 1.25 }}>
+            {article.titre}
+          </h3>
           <div className="row between baseline">
             <span className="disp" style={{ fontSize: 30 }}>
               {formaterPrix(article.prix)}
             </span>
-            <span className="mono" style={{ fontSize: 11, textAlign: "right", textTransform: "uppercase" }}>
-              {article.boutique}
-              {" "}
-              <br />
+            <span
+              className="mono"
+              style={{
+                fontSize: 11,
+                textAlign: "right",
+                textTransform: "uppercase",
+              }}
+            >
+              {article.boutique} <br />
               Particulier
             </span>
           </div>
-          <span className="mono petit">{article.port > 0 ? `+ ${formaterPrix(article.port)} DE PORT` : "PORT OFFERT"}</span>
+          <span className="mono petit">
+            {article.port > 0
+              ? `+ ${formaterPrix(article.port)} DE PORT`
+              : "PORT OFFERT"}
+          </span>
         </div>
       </a>
-      <button type="button" className="btn-icone fav" aria-label={`Ajouter ${article.titre} aux favoris`}>
+      <button
+        type="button"
+        className="btn-icone fav"
+        aria-label={`Ajouter ${article.titre} aux favoris`}
+      >
         <Icone nom="coeur" />
       </button>
     </article>
