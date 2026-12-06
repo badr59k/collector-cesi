@@ -1,6 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
 import { creerClientApi, ErreurApi, type SessionKeycloak } from "./api";
-import { estIntrouvable, lireAnnonce, listerAnnonces, messageErreur, trierAnnonces, type Annonce } from "./annonces";
+import {
+  creerAnnonce,
+  estIntrouvable,
+  lireAnnonce,
+  lirePrix,
+  listerAnnonces,
+  messageErreur,
+  trierAnnonces,
+  validerSaisie,
+  type Annonce,
+} from "./annonces";
 
 const GAME_BOY: Annonce = { id: 3, titre: "Game Boy DMG-01", description: "Console de 1989", prix: 140, statut: "PUBLIEE" };
 const VINYLE: Annonce = { id: 5, titre: "Vinyle Homework", description: "Pressage 1997", prix: 80, statut: "PUBLIEE" };
@@ -110,5 +120,129 @@ describe("messageErreur", () => {
   it("explique une panne réseau sans détail technique", () => {
     expect(messageErreur(new ErreurApi("reseau", "Le serveur Collector est injoignable."))).toMatch(/injoignable/);
     expect(messageErreur(new TypeError("Failed to fetch at x.js:12"))).toBe("Une erreur inattendue est survenue.");
+  });
+});
+
+describe("lirePrix", () => {
+  it.each([
+    ["120", 120],
+    ["79,90", 79.9],
+    ["79.9", 79.9],
+    ["0,01", 0.01],
+    ["1 250,50", 1250.5],
+    ["1\u00a0250,50", 1250.5],
+    [" 19,99 ", 19.99],
+    ["0019,5", 19.5],
+    ["99999999,99", 99999999.99],
+  ])("lit « %s »", (saisie, attendu) => {
+    expect(lirePrix(saisie)).toEqual({ prix: attendu });
+  });
+
+  it("construit le montant sans erreur d'arrondi", () => {
+    // 0,1 + 0,2 vaut 0,30000000000000004 en calcul flottant : ici le texte est lu tel quel.
+    const resultat = lirePrix("0,30");
+    expect(resultat).toEqual({ prix: 0.3 });
+    expect(JSON.stringify(resultat)).toBe('{"prix":0.3}');
+    expect(JSON.stringify(lirePrix("1234567,89"))).toBe('{"prix":1234567.89}');
+  });
+
+  it.each([
+    ["", "Le prix est obligatoire."],
+    ["   ", "Le prix est obligatoire."],
+    ["0", "Le prix doit être supérieur à 0 €."],
+    ["0,00", "Le prix doit être supérieur à 0 €."],
+    ["-5", "Saisis un montant positif en euros, par exemple 120 ou 79,90."],
+    ["abc", "Saisis un montant positif en euros, par exemple 120 ou 79,90."],
+    ["12,", "Saisis un montant positif en euros, par exemple 120 ou 79,90."],
+    ["1.234,56", "Saisis un montant positif en euros, par exemple 120 ou 79,90."],
+    ["1e3", "Saisis un montant positif en euros, par exemple 120 ou 79,90."],
+    ["12,345", "Le prix ne peut pas avoir plus de 2 décimales."],
+    ["100000000", "Le prix ne peut pas dépasser 99 999 999,99 €."],
+  ])("refuse « %s »", (saisie, erreur) => {
+    expect(lirePrix(saisie)).toEqual({ erreur });
+  });
+});
+
+describe("validerSaisie", () => {
+  it("renvoie l'annonce à envoyer, textes sans espaces en bordure", () => {
+    expect(validerSaisie({ titre: "  Game Boy  ", description: " Console de 1989 ", prix: "140,50" })).toEqual({
+      annonce: { titre: "Game Boy", description: "Console de 1989", prix: 140.5 },
+      erreurs: {},
+    });
+  });
+
+  it("signale chaque champ vide", () => {
+    expect(validerSaisie({ titre: " ", description: "", prix: "" })).toEqual({
+      annonce: null,
+      erreurs: {
+        titre: "Le titre est obligatoire.",
+        description: "La description est obligatoire.",
+        prix: "Le prix est obligatoire.",
+      },
+    });
+  });
+
+  it("applique les longueurs maximales du serveur", () => {
+    const limite = validerSaisie({ titre: "T".repeat(120), description: "D".repeat(255), prix: "1" });
+    expect(limite.annonce).not.toBeNull();
+
+    const trop = validerSaisie({ titre: "T".repeat(121), description: "D".repeat(256), prix: "1" });
+    expect(trop.annonce).toBeNull();
+    expect(trop.erreurs.titre).toBe("Le titre ne doit pas dépasser 120 caractères (actuellement 121).");
+    expect(trop.erreurs.description).toBe("La description ne doit pas dépasser 255 caractères (actuellement 256).");
+  });
+});
+
+describe("creerAnnonce", () => {
+  const NOUVELLE = { titre: "Game Boy DMG-01", description: "Console de 1989", prix: 140.5 };
+  const CREEE: Annonce = { id: 42, ...NOUVELLE, statut: "EN_ATTENTE" };
+
+  it("envoie POST /api/annonces authentifié avec uniquement titre, description et prix", async () => {
+    const { fetch, session, api } = client(reponseJson(CREEE, 201));
+    // Proprietes en trop (vendeur, statut) : elles ne doivent jamais partir vers l'API.
+    const avecIntrus = { ...NOUVELLE, vendeurId: "pirate", statut: "PUBLIEE", id: 1 };
+
+    await expect(creerAnnonce(avecIntrus, api)).resolves.toEqual(CREEE);
+
+    const [url, init] = fetch.mock.calls[0];
+    expect(url).toBe("http://api.test/api/annonces");
+    expect(init?.method).toBe("POST");
+    expect(init?.credentials).toBe("omit");
+    const enTetes = new Headers(init?.headers);
+    expect(enTetes.get("Authorization")).toBe("Bearer jeton-secret");
+    expect(enTetes.get("Content-Type")).toBe("application/json");
+    expect(session.updateToken).toHaveBeenCalled();
+    const corps = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    expect(corps).toEqual({ titre: "Game Boy DMG-01", description: "Console de 1989", prix: 140.5 });
+    expect(Object.keys(corps).sort()).toEqual(["description", "prix", "titre"]);
+  });
+
+  it("n'envoie rien sans session", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>();
+    const api = creerClientApi({ urlBase: "http://api.test", session: { updateToken: vi.fn() }, fetch });
+
+    const erreur = await creerAnnonce(NOUVELLE, api).catch((e: unknown) => e);
+
+    expect(erreur).toBeInstanceOf(ErreurApi);
+    expect((erreur as ErreurApi).type).toBe("non-authentifie");
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("transmet un refus de validation (400)", async () => {
+    const { api } = client(reponseJson({ title: "Requete invalide" }, 400));
+
+    const erreur = await creerAnnonce(NOUVELLE, api).catch((e: unknown) => e);
+
+    expect((erreur as ErreurApi).statut).toBe(400);
+  });
+
+  it("prévient d'un doublon possible si la réponse est illisible", async () => {
+    const { api } = client(reponseJson({ ok: true }, 201));
+    await expect(creerAnnonce(NOUVELLE, api)).rejects.toThrow(/a peut-être été créée/);
+  });
+
+  it.each(["PUBLIEE", "REFUSEE", "en_attente", ""])("traite le statut inattendu « %s » comme une anomalie", async (statut) => {
+    const { api } = client(reponseJson({ ...CREEE, statut }, 201));
+    await expect(creerAnnonce(NOUVELLE, api)).rejects.toThrow(/a peut-être été créée/);
   });
 });

@@ -91,3 +91,106 @@ export function trierAnnonces(annonces: readonly Annonce[], tri: TriAnnonces): A
       return copie.sort((a, b) => b.id - a.id);
   }
 }
+
+/* ---------- Creation d'une annonce (POST /api/annonces, vendeur connecte) ---------- */
+
+/** Limites identiques a AnnonceRequest cote Spring Boot. */
+export const TITRE_MAX = 120;
+export const DESCRIPTION_MAX = 255;
+const PRIX_CHIFFRES_ENTIERS_MAX = 8;
+
+/** Saisie brute du formulaire Vendre. */
+export type SaisieAnnonce = { titre: string; description: string; prix: string };
+
+/** Seuls champs envoyes : le vendeur (claim "sub" du JWT) et le statut sont imposes par le serveur. */
+export type NouvelleAnnonce = { titre: string; description: string; prix: number };
+
+export type ErreursSaisie = Partial<Record<keyof SaisieAnnonce, string>>;
+
+/** Espaces acceptes dans un montant saisi a la francaise (« 1 250,50 »). */
+const ESPACES_MONTANT = /[\s  ]/g;
+
+/**
+ * Lit un prix en euros : « 120 », « 79,90 », « 79.9 », « 1 250,50 ».
+ * Le nombre est construit depuis le texte (pas de calcul) : aucune erreur d'arrondi, et
+ * JSON.stringify le renvoie a l'identique (au plus 10 chiffres significatifs).
+ */
+export function lirePrix(saisie: string): { prix: number } | { erreur: string } {
+  const texte = saisie.replace(ESPACES_MONTANT, "");
+  if (texte === "") {
+    return { erreur: "Le prix est obligatoire." };
+  }
+  const montant = /^(\d+)(?:[.,](\d+))?$/.exec(texte);
+  if (!montant) {
+    return { erreur: "Saisis un montant positif en euros, par exemple 120 ou 79,90." };
+  }
+  const entier = montant[1].replace(/^0+(?=\d)/, "");
+  const decimales = montant[2] ?? "";
+  if (decimales.length > 2) {
+    return { erreur: "Le prix ne peut pas avoir plus de 2 décimales." };
+  }
+  if (entier.length > PRIX_CHIFFRES_ENTIERS_MAX) {
+    return { erreur: "Le prix ne peut pas dépasser 99 999 999,99 €." };
+  }
+  const prix = Number(decimales ? `${entier}.${decimales}` : entier);
+  if (prix <= 0) {
+    return { erreur: "Le prix doit être supérieur à 0 €." };
+  }
+  return { prix };
+}
+
+function validerTexte(valeur: string, nom: "titre" | "description", max: number): string | undefined {
+  const texte = valeur.trim();
+  if (texte === "") {
+    return nom === "titre" ? "Le titre est obligatoire." : "La description est obligatoire.";
+  }
+  if (texte.length > max) {
+    const article = nom === "titre" ? "Le titre" : "La description";
+    return `${article} ne doit pas dépasser ${max} caractères (actuellement ${texte.length}).`;
+  }
+  return undefined;
+}
+
+/**
+ * Valide la saisie avec les memes regles que le serveur. Renvoie l'annonce a envoyer
+ * (textes sans espaces en bordure) ou null, et le message d'erreur de chaque champ invalide.
+ */
+export function validerSaisie(saisie: SaisieAnnonce): { annonce: NouvelleAnnonce | null; erreurs: ErreursSaisie } {
+  const erreurs: ErreursSaisie = {};
+  const erreurTitre = validerTexte(saisie.titre, "titre", TITRE_MAX);
+  const erreurDescription = validerTexte(saisie.description, "description", DESCRIPTION_MAX);
+  const prix = lirePrix(saisie.prix);
+  if (erreurTitre) erreurs.titre = erreurTitre;
+  if (erreurDescription) erreurs.description = erreurDescription;
+  if ("erreur" in prix) erreurs.prix = prix.erreur;
+
+  if (erreurTitre || erreurDescription || "erreur" in prix) {
+    return { annonce: null, erreurs };
+  }
+  return {
+    annonce: { titre: saisie.titre.trim(), description: saisie.description.trim(), prix: prix.prix },
+    erreurs,
+  };
+}
+
+/**
+ * Cree une annonce pour le vendeur connecte. Le jeton Keycloak est envoye ; l'annonce est
+ * creee EN_ATTENTE de moderation et n'est pas encore visible dans le catalogue public.
+ */
+/** Seul statut attendu pour une annonce qui vient d'etre creee. */
+const STATUT_EN_ATTENTE = "EN_ATTENTE";
+
+export async function creerAnnonce(annonce: NouvelleAnnonce, client: ClientApi = api): Promise<Annonce> {
+  // Corps construit champ par champ : aucune autre propriete ne peut partir vers l'API.
+  const corps: NouvelleAnnonce = { titre: annonce.titre, description: annonce.description, prix: annonce.prix };
+  const reponse = await client.requete<unknown>("/api/annonces", { methode: "POST", authentifie: true, corps });
+  // Toute autre reponse (forme ou statut inattendus) est une anomalie : jamais de confirmation.
+  if (!estAnnonce(reponse) || reponse.statut !== STATUT_EN_ATTENTE) {
+    // L'annonce a pu etre creee : on le dit, pour eviter un doublon par une nouvelle soumission.
+    throw new ErreurApi(
+      "http",
+      "Le serveur a répondu de façon inattendue : ton annonce a peut-être été créée. Vérifie avec un administrateur avant de la soumettre à nouveau.",
+    );
+  }
+  return reponse;
+}
