@@ -2,9 +2,12 @@ package com.collector.annonces_service.config;
 
 import com.collector.annonces_service.security.KeycloakRealmRoleConverter;
 import jakarta.servlet.DispatcherType;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
+import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
@@ -12,6 +15,13 @@ import org.springframework.security.oauth2.server.resource.authentication.Delega
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.oauth2.server.resource.authentication.JwtGrantedAuthoritiesConverter;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.web.cors.CorsConfiguration;
+import org.springframework.web.cors.CorsConfigurationSource;
+import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
+
+import java.time.Duration;
+import java.util.Arrays;
+import java.util.List;
 
 /**
  * Securite HTTP du service des annonces.
@@ -57,10 +67,46 @@ public class SecurityConfig {
         return convertisseur;
     }
 
+    /**
+     * CORS de l'API, applique par Spring Security avant l'authentification.
+     *
+     * <p>Seules les origines listees (propriete {@code collector.cors.allowed-origins}) peuvent
+     * appeler {@code /api/**} depuis un navigateur. Aucun cookie n'est accepte (credentials false) :
+     * le JWT voyage dans l'en-tete Authorization. Les preflight OPTIONS recoivent seulement la
+     * politique CORS ; la vraie requete reste soumise a l'authentification et aux autorisations.
+     *
+     * <p>Le nom du bean est impose : Spring Security le recherche sous {@code corsConfigurationSource}.
+     */
+    @Bean
+    CorsConfigurationSource corsConfigurationSource(
+            @Value("${collector.cors.allowed-origins}") String[] originesAutorisees) {
+        List<String> origines = Arrays.stream(originesAutorisees)
+                .map(String::trim)
+                .filter(origine -> !origine.isEmpty())
+                .toList();
+        if (origines.isEmpty() || origines.stream().anyMatch(origine -> origine.contains("*"))) {
+            throw new IllegalStateException(
+                    "collector.cors.allowed-origins doit lister des origines explicites, sans joker");
+        }
+
+        CorsConfiguration cors = new CorsConfiguration();
+        cors.setAllowedOrigins(origines);
+        cors.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE"));
+        cors.setAllowedHeaders(List.of(HttpHeaders.AUTHORIZATION, HttpHeaders.CONTENT_TYPE));
+        cors.setAllowCredentials(false);
+        cors.setMaxAge(Duration.ofHours(1));
+
+        UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
+        source.registerCorsConfiguration("/api/**", cors);
+        return source;
+    }
+
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http,
             JwtAuthenticationConverter jwtAuthenticationConverter) throws Exception {
         http
+            // Utilise le bean corsConfigurationSource ci-dessus.
+            .cors(Customizer.withDefaults())
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers(HttpMethod.GET, ANNONCES_PUBLIQUES).permitAll()
                 .requestMatchers(HttpMethod.GET, SONDES_SANTE).permitAll()

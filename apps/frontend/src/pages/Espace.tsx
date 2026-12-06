@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { DiagnosticApi } from "../components/DiagnosticApi";
 import { Icone } from "../components/Icone";
 import { NavEspace, Page, Photo } from "../components/Layout";
 import { calculerCommission, formaterPrix } from "../lib/regles";
@@ -58,6 +59,9 @@ export function Espace() {
             <Stat libelle="À noter" valeur="1" classe="bg-rose" />
             <Stat libelle="Gains dispo" valeur={formaterPrix(256.5)} classe="bg-noir" />
           </div>
+
+          {/* Diagnostic temporaire, absent du build de production. */}
+          {import.meta.env.DEV ? <DiagnosticApi /> : null}
 
           <div className="split" style={ecart(28)}>
             <section className="box main" aria-label="Transactions en cours" style={{ flexBasis: 460 }}>
