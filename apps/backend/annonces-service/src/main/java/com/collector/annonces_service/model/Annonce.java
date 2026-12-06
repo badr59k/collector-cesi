@@ -1,5 +1,6 @@
 package com.collector.annonces_service.model;
 
+import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
@@ -21,6 +22,9 @@ public class Annonce {
     /** Seul statut visible du public : les annonces en attente ou refusees restent privees. */
     public static final String STATUT_PUBLIEE = "PUBLIEE";
 
+    /** Statut impose a toute nouvelle annonce, en attente de moderation. */
+    public static final String STATUT_EN_ATTENTE = "EN_ATTENTE";
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -28,6 +32,13 @@ public class Annonce {
     private String description;
     private BigDecimal prix;
     private String statut;
+
+    /**
+     * Identifiant Keycloak du vendeur (claim "sub"), impose par le serveur a la creation.
+     * NULL pour les annonces historiques anterieures a la migration V2 : proprietaire inconnu.
+     */
+    @Column(name = "vendeur_id")
+    private String vendeurId;
 
     public Annonce(Long id, String titre, String description,
                    BigDecimal prix, String statut) {

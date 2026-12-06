@@ -1,6 +1,7 @@
 package com.collector.annonces_service.config;
 
 import com.collector.annonces_service.security.KeycloakRealmRoleConverter;
+import com.collector.annonces_service.security.RoleCollector;
 import jakarta.servlet.DispatcherType;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -11,10 +12,15 @@ import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.oauth2.core.OAuth2TokenValidator;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtClaimNames;
+import org.springframework.security.oauth2.jwt.JwtClaimValidator;
 import org.springframework.security.oauth2.server.resource.authentication.DelegatingJwtGrantedAuthoritiesConverter;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.oauth2.server.resource.authentication.JwtGrantedAuthoritiesConverter;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.util.StringUtils;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
@@ -54,6 +60,16 @@ public class SecurityConfig {
         "/actuator/health",
         "/actuator/health/**"
     };
+
+    /**
+     * Le claim "sub" (identifiant Keycloak immuable) doit etre present et non vide : il designe
+     * le proprietaire des annonces creees. Spring Boot ajoute ce controle a ceux de signature,
+     * d'issuer, d'audience et d'expiration ; un jeton sans "sub" est refuse (401).
+     */
+    @Bean
+    OAuth2TokenValidator<Jwt> sujetObligatoire() {
+        return new JwtClaimValidator<String>(JwtClaimNames.SUB, StringUtils::hasText);
+    }
 
     /**
      * Autorites d'un JWT authentifie : scopes OAuth2 (SCOPE_*, comportement standard
@@ -111,6 +127,9 @@ public class SecurityConfig {
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers(HttpMethod.GET, ANNONCES_PUBLIQUES).permitAll()
                 .requestMatchers(HttpMethod.GET, SONDES_SANTE).permitAll()
+                // Creation d'annonce : vendeurs et administrateurs uniquement (401 sinon 403).
+                .requestMatchers(HttpMethod.POST, "/api/annonces")
+                    .hasAnyRole(RoleCollector.SELLER.name(), RoleCollector.ADMIN.name())
                 // Laisse Spring rendre la page d'erreur d'une requete deja autorisee.
                 .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                 // Refus par defaut de tout ce qui n'est pas explicitement autorise.

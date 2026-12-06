@@ -81,6 +81,29 @@ class AnnonceRepositoryTest {
         assertThat(annonceRepository.findByIdAndStatut(Long.MAX_VALUE, PUBLIEE)).isEmpty();
     }
 
+    @Test
+    void vendeurPersisteEtRelu() {
+        Annonce annonce = annonce("Game Boy DMG-01", Annonce.STATUT_EN_ATTENTE);
+        annonce.setVendeurId("6f1c2d3e-0000-4000-8000-00000000abcd");
+        Long id = annonceRepository.saveAndFlush(annonce).getId();
+
+        assertThat(annonceRepository.findById(id))
+                .get()
+                .extracting(Annonce::getVendeurId)
+                .isEqualTo("6f1c2d3e-0000-4000-8000-00000000abcd");
+    }
+
+    @Test
+    void annonceHistoriqueSansVendeurToujoursLisible() {
+        // Annonces anterieures a V2 : vendeur_id NULL, proprietaire inconnu.
+        Annonce historique = annonceRepository.saveAndFlush(annonce("Ancienne annonce", PUBLIEE));
+
+        assertThat(annonceRepository.findByIdAndStatut(historique.getId(), PUBLIEE))
+                .get()
+                .extracting(Annonce::getVendeurId)
+                .isNull();
+    }
+
     private static Annonce annonce(String titre, String statut) {
         return new Annonce(null, titre, "Description", new BigDecimal("140.00"), statut);
     }

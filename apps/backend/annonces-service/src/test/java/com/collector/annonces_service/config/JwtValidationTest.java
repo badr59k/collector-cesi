@@ -1,6 +1,7 @@
 package com.collector.annonces_service.config;
 
 import com.collector.annonces_service.controller.AnnonceController;
+import com.collector.annonces_service.dto.AnnonceResponse;
 import com.collector.annonces_service.service.AnnonceService;
 import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.jwk.JWKSet;
@@ -17,6 +18,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
+import org.springframework.http.MediaType;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.core.Authentication;
@@ -40,6 +42,7 @@ import org.springframework.web.servlet.function.ServerResponse;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
+import java.math.BigDecimal;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -49,8 +52,14 @@ import java.util.function.Consumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.response.SecurityMockMvcResultMatchers.authenticated;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -220,6 +229,45 @@ class JwtValidationTest {
 
         mockMvc.perform(get("/api/annonces").header("Authorization", "Bearer " + jeton))
                 .andExpect(status().isUnauthorized());
+    }
+
+    // --- Identite du vendeur : claim "sub" obligatoire ---
+
+    @Test
+    void jetonSansSubRefuse() throws Exception {
+        String jeton = signer(CLE_KEYCLOAK, ISSUER, Instant.now().plusSeconds(300),
+                claims -> claims.remove(JwtClaimNames.SUB));
+
+        mockMvc.perform(get(RouteProtegeeDeTest.ROUTE_JETON_REQUIS).header("Authorization", "Bearer " + jeton))
+                .andExpect(status().isUnauthorized())
+                .andExpect(header().string("WWW-Authenticate", containsString("invalid_token")));
+    }
+
+    // --- Creation d'annonce avec un vrai jeton Keycloak signe ---
+
+    private static final String ANNONCE_VALIDE =
+            "{\"titre\":\"Game Boy DMG-01\",\"description\":\"Console de 1989\",\"prix\":140.00}";
+
+    @Test
+    void jetonSellerCreeUneAnnoncePourSonSub() throws Exception {
+        when(annonceService.creerAnnonce(any(), eq("utilisateur-test"))).thenReturn(new AnnonceResponse(
+                12L, "Game Boy DMG-01", "Console de 1989", new BigDecimal("140.00"), "EN_ATTENTE"));
+        String jeton = signer(CLE_KEYCLOAK, ISSUER, Instant.now().plusSeconds(300), roles("SELLER"));
+
+        mockMvc.perform(post("/api/annonces").contentType(MediaType.APPLICATION_JSON).content(ANNONCE_VALIDE)
+                        .header("Authorization", "Bearer " + jeton))
+                .andExpect(status().isCreated())
+                .andExpect(content().json("{\"statut\":\"EN_ATTENTE\"}"));
+    }
+
+    @Test
+    void jetonBuyerNePeutPasCreerDAnnonce() throws Exception {
+        String jeton = signer(CLE_KEYCLOAK, ISSUER, Instant.now().plusSeconds(300), roles("BUYER"));
+
+        mockMvc.perform(post("/api/annonces").contentType(MediaType.APPLICATION_JSON).content(ANNONCE_VALIDE)
+                        .header("Authorization", "Bearer " + jeton))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(annonceService);
     }
 
     // --- Roles realm Keycloak, de la signature du jeton jusqu'aux autorites Spring ---
