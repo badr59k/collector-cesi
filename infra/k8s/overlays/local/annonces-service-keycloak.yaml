@@ -1,0 +1,24 @@
+# Patch local : adresse de Keycloak vue depuis les Pods de Docker Desktop.
+#
+# Le backend utilise deux URL differentes :
+#  - issuer-uri : valeur exacte attendue dans le claim "iss" du jeton. C'est l'URL vue par le
+#    navigateur (http://localhost:8084/realms/collector). Elle sert uniquement a comparer le claim
+#    et garde sa valeur par defaut : KEYCLOAK_ISSUER_URI n'est donc pas defini ici.
+#  - jwk-set-uri : URL d'ou le backend telecharge les cles publiques. Elle doit etre joignable
+#    depuis le Pod, ou "localhost" designe le Pod lui-meme. Docker Desktop expose la machine
+#    hote sous le nom host.docker.internal.
+#
+# Strategic merge : la liste env est fusionnee par nom, les variables de la base sont conservees.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: annonces-service
+  namespace: collector
+spec:
+  template:
+    spec:
+      containers:
+        - name: annonces-service
+          env:
+            - name: KEYCLOAK_JWK_SET_URI
+              value: http://host.docker.internal:8084/realms/collector/protocol/openid-connect/certs

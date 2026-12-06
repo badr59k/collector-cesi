@@ -10,18 +10,30 @@ import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
 import org.springframework.security.oauth2.jwt.JwsHeader;
+import org.springframework.security.oauth2.jwt.JwtClaimNames;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
 import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
+import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.servlet.function.RouterFunction;
+import org.springframework.web.servlet.function.RouterFunctions;
+import org.springframework.web.servlet.function.ServerResponse;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -31,10 +43,13 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsString;
 import static org.springframework.security.test.web.servlet.response.SecurityMockMvcResultMatchers.authenticated;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
@@ -43,6 +58,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * <p>Un mini serveur HTTP local joue le role de Keycloak en publiant un JWKS.
  * On configure le service exactement comme en production : un {@code jwk-set-uri}
  * pour recuperer les cles et un {@code issuer-uri} pour verifier le claim "iss".
+ * L'audience attendue n'est pas surchargee : c'est celle d'application.properties.
  *
  * <p>Pour distinguer "jeton accepte" de "jeton rejete" sans endpoint protege,
  * on appelle une route non declaree : jeton valide => 403 (refus par defaut),
@@ -55,6 +71,8 @@ class JwtValidationTest {
     private static final String ISSUER = "http://keycloak.test/realms/collector";
     private static final String KEY_ID = "collector-test";
     private static final String ROUTE_NON_DECLAREE = "/api/annonces/2";
+    /** Audiences d'un jeton Keycloak apres configuration du mapper Audience. */
+    private static final List<String> AUDIENCES_KEYCLOAK = List.of("collector-api", "account");
 
     private static final RSAKey CLE_KEYCLOAK = genererCle();
     private static final RSAKey CLE_PIRATE = genererCle();
@@ -126,20 +144,76 @@ class JwtValidationTest {
     }
 
     private static String signer(RSAKey cle, String issuer, Instant expiration) {
-        return signer(cle, issuer, expiration, Map.of());
+        return signer(cle, issuer, expiration, claims -> { });
     }
 
-    private static String signer(RSAKey cle, String issuer, Instant expiration, Map<String, Object> claimsEnPlus) {
+    /** Signe un jeton type Keycloak ; {@code ajustement} modifie ses claims avant signature. */
+    private static String signer(RSAKey cle, String issuer, Instant expiration,
+            Consumer<Map<String, Object>> ajustement) {
         NimbusJwtEncoder encodeur = new NimbusJwtEncoder(new ImmutableJWKSet<>(new JWKSet(cle)));
         JwtClaimsSet claims = JwtClaimsSet.builder()
                 .issuer(issuer)
                 .subject("utilisateur-test")
+                .audience(AUDIENCES_KEYCLOAK)
                 .issuedAt(expiration.minusSeconds(600))
                 .expiresAt(expiration)
-                .claims(c -> c.putAll(claimsEnPlus))
+                .claims(ajustement)
                 .build();
         JwsHeader entete = JwsHeader.with(SignatureAlgorithm.RS256).keyId(cle.getKeyID()).build();
         return encodeur.encode(JwtEncoderParameters.from(entete, claims)).getTokenValue();
+    }
+
+    // --- Audience : le jeton doit etre destine a collector-api ---
+    // Ces tests passent par ROUTE_JETON_REQUIS (configuration de test ci-dessous), qui exige
+    // un jeton valide et repond 200 sinon. Le resultat ne depend donc que de la validation
+    // du jeton, et non d'un refus par defaut de la route.
+
+    @Test
+    void audienceKeycloakCompleteAcceptee() throws Exception {
+        String jeton = signer(CLE_KEYCLOAK, ISSUER, Instant.now().plusSeconds(300));
+
+        mockMvc.perform(get(RouteProtegeeDeTest.ROUTE_JETON_REQUIS).header("Authorization", "Bearer " + jeton))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void audienceCollectorApiSeuleAcceptee() throws Exception {
+        String jeton = signer(CLE_KEYCLOAK, ISSUER, Instant.now().plusSeconds(300),
+                claims -> claims.put(JwtClaimNames.AUD, List.of("collector-api")));
+
+        mockMvc.perform(get(RouteProtegeeDeTest.ROUTE_JETON_REQUIS).header("Authorization", "Bearer " + jeton))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void audienceAccountSeuleRefusee() throws Exception {
+        String jeton = signer(CLE_KEYCLOAK, ISSUER, Instant.now().plusSeconds(300),
+                claims -> claims.put(JwtClaimNames.AUD, List.of("account")));
+
+        mockMvc.perform(get(RouteProtegeeDeTest.ROUTE_JETON_REQUIS).header("Authorization", "Bearer " + jeton))
+                .andExpect(status().isUnauthorized())
+                .andExpect(header().string("WWW-Authenticate", containsString("invalid_token")));
+    }
+
+    @Test
+    void audienceAbsenteRefusee() throws Exception {
+        String jeton = signer(CLE_KEYCLOAK, ISSUER, Instant.now().plusSeconds(300),
+                claims -> claims.remove(JwtClaimNames.AUD));
+
+        mockMvc.perform(get(RouteProtegeeDeTest.ROUTE_JETON_REQUIS).header("Authorization", "Bearer " + jeton))
+                .andExpect(status().isUnauthorized())
+                .andExpect(header().string("WWW-Authenticate", containsString("invalid_token")));
+    }
+
+    @Test
+    void audienceAccountSeuleRefuseeParLaChaineDeProduction() throws Exception {
+        // Meme decodeur cote production : le jeton est rejete avant l'autorisation,
+        // y compris sur une route publique qui repondrait 200 sans jeton.
+        String jeton = signer(CLE_KEYCLOAK, ISSUER, Instant.now().plusSeconds(300),
+                claims -> claims.put(JwtClaimNames.AUD, List.of("account")));
+
+        mockMvc.perform(get("/api/annonces").header("Authorization", "Bearer " + jeton))
+                .andExpect(status().isUnauthorized());
     }
 
     // --- Roles realm Keycloak, de la signature du jeton jusqu'aux autorites Spring ---
@@ -178,8 +252,8 @@ class JwtValidationTest {
                         .doesNotContain("ROLE_BUYER", "ROLE_SELLER", "ROLE_ADMIN")));
     }
 
-    private static Map<String, Object> roles(String... roles) {
-        return Map.of("realm_access", Map.of("roles", List.of(roles)));
+    private static Consumer<Map<String, Object>> roles(String... roles) {
+        return claims -> claims.put("realm_access", Map.of("roles", List.of(roles)));
     }
 
     private static List<String> autorites(Authentication authentification) {
@@ -210,6 +284,39 @@ class JwtValidationTest {
             return serveur;
         } catch (IOException e) {
             throw new UncheckedIOException("Demarrage du serveur JWKS de test impossible", e);
+        }
+    }
+
+    /**
+     * Configuration propre aux tests : une route qui exige seulement un jeton valide.
+     *
+     * <p>Elle n'existe que dans les tests et n'ouvre aucune route en production.
+     * Sa chaine reutilise le {@code JwtDecoder} de Spring Boot (issuer, audience, signature,
+     * expiration) et le convertisseur de roles de {@link SecurityConfig}.
+     */
+    @TestConfiguration(proxyBeanMethods = false)
+    static class RouteProtegeeDeTest {
+
+        static final String ROUTE_JETON_REQUIS = "/test/jeton-requis";
+
+        @Bean
+        @Order(Ordered.HIGHEST_PRECEDENCE)
+        SecurityFilterChain chaineRouteJetonRequis(HttpSecurity http,
+                JwtAuthenticationConverter jwtAuthenticationConverter) throws Exception {
+            http
+                .securityMatcher(ROUTE_JETON_REQUIS)
+                .authorizeHttpRequests(auth -> auth.anyRequest().authenticated())
+                .oauth2ResourceServer(oauth2 -> oauth2
+                    .jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter)))
+                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS));
+            return http.build();
+        }
+
+        @Bean
+        RouterFunction<ServerResponse> routeJetonRequis() {
+            return RouterFunctions.route()
+                    .GET(ROUTE_JETON_REQUIS, requete -> ServerResponse.ok().body("jeton accepte"))
+                    .build();
         }
     }
 }

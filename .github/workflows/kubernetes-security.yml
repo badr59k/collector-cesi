@@ -24,12 +24,48 @@ jobs:
       - name: Recuperer le code
         uses: actions/checkout@v7
 
-      # Recherche les mauvaises configurations Kubernetes.
+      # Installe une version figee de Kustomize, verifiee par son empreinte SHA-256.
+      - name: Installer Kustomize
+        env:
+          KUSTOMIZE_VERSION: v5.7.1
+          KUSTOMIZE_SHA256: ea375e7372f9aa029129d4b2d16c66b7750b7f1213c4f66f910d981c895818d8
+        run: |
+          set -euo pipefail
+          ARCHIVE="kustomize_${KUSTOMIZE_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$ARCHIVE" \
+            "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2F${KUSTOMIZE_VERSION}/${ARCHIVE}"
+          echo "${KUSTOMIZE_SHA256}  $RUNNER_TEMP/$ARCHIVE" | sha256sum --check --strict
+          tar -xzf "$RUNNER_TEMP/$ARCHIVE" -C "$RUNNER_TEMP" kustomize
+          sudo install -m 0755 "$RUNNER_TEMP/kustomize" /usr/local/bin/kustomize
+          test "$(kustomize version)" = "$KUSTOMIZE_VERSION"
+
+      # Genere les manifests complets : les patches de l'overlay ne sont pas des ressources
+      # autonomes et ne doivent pas etre scannes seuls.
+      - name: Generer les manifests de l'overlay local
+        run: |
+          set -euo pipefail
+          RENDU="$RUNNER_TEMP/k8s-rendu/collector-local.yaml"
+          mkdir -p "$(dirname "$RENDU")"
+          kustomize build infra/k8s/overlays/local > "$RENDU"
+          test -s "$RENDU"
+
+          # Le Deployment rendu doit garder ses protections et l'URL JWKS de l'overlay.
+          DEPLOIEMENT=$(awk 'BEGIN { RS = "---\n" } /\nkind: Deployment\n/ && /\n  name: annonces-service\n/' "$RENDU")
+          test -n "$DEPLOIEMENT"
+          for attendu in "runAsNonRoot: true" "type: RuntimeDefault" "allowPrivilegeEscalation: false" \
+            "readOnlyRootFilesystem: true" "name: KEYCLOAK_JWK_SET_URI"; do
+            if ! grep -qF "$attendu" <<< "$DEPLOIEMENT"; then
+              echo "::error::Deployment annonces-service rendu sans '$attendu'"
+              exit 1
+            fi
+          done
+
+      # Recherche les mauvaises configurations dans les manifests generes uniquement.
       - name: Analyser les manifests avec Trivy
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: config
-          scan-ref: infra/k8s
+          scan-ref: ${{ runner.temp }}/k8s-rendu
           severity: HIGH,CRITICAL
           exit-code: "1"
           format: table
