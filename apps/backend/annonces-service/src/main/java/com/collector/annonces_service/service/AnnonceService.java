@@ -50,6 +50,20 @@ public class AnnonceService {
     }
 
     /**
+     * Annonces du vendeur authentifie, tous statuts confondus (EN_ATTENTE, PUBLIEE, REFUSEE),
+     * les plus recentes d'abord. Filtre et tri sont faits par PostgreSQL ; les annonces des
+     * autres vendeurs et les annonces historiques sans proprietaire ne sont jamais lues.
+     *
+     * @param vendeurId identifiant Keycloak du vendeur, issu du claim "sub" du JWT valide
+     */
+    public List<AnnonceResponse> listerMesAnnonces(String vendeurId) {
+        exigerVendeur(vendeurId);
+        return annonceRepository.findByVendeurIdOrderByIdDesc(vendeurId).stream()
+                .map(AnnonceResponse::depuis)
+                .toList();
+    }
+
+    /**
      * Cree une annonce pour le vendeur authentifie.
      *
      * <p>Le statut (EN_ATTENTE) et le vendeur sont imposes ici, jamais lus depuis la requete :

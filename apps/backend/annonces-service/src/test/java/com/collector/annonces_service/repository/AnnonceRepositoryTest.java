@@ -205,6 +205,38 @@ class AnnonceRepositoryTest {
         assertThat(moderer(Long.MAX_VALUE, PUBLIEE)).isZero();
     }
 
+    // --- Annonces d'un vendeur (GET /api/annonces/mes-annonces) ---
+
+    private Long enregistrer(String titre, String statut, String vendeurId) {
+        Annonce annonce = annonce(titre, statut);
+        annonce.setVendeurId(vendeurId);
+        return annonceRepository.saveAndFlush(annonce).getId();
+    }
+
+    @Test
+    void annoncesDuVendeurTousStatutsDuPlusRecentAuPlusAncien() {
+        Long enAttente = enregistrer("En attente", Annonce.STATUT_EN_ATTENTE, VENDEUR);
+        Long autreVendeur = enregistrer("Autre vendeur", PUBLIEE, "autre-vendeur");
+        Long publiee = enregistrer("Publiee", PUBLIEE, VENDEUR);
+        Long historique = enregistrer("Historique", PUBLIEE, null);
+        Long refusee = enregistrer("Refusee", Annonce.STATUT_REFUSEE, VENDEUR);
+
+        assertThat(annonceRepository.findByVendeurIdOrderByIdDesc(VENDEUR))
+                .extracting(Annonce::getId)
+                .containsExactly(refusee, publiee, enAttente)
+                .doesNotContain(autreVendeur, historique);
+    }
+
+    @Test
+    void aucuneAnnoncePourUnVendeurSansAnnonce() {
+        enregistrer("Autre vendeur", PUBLIEE, "autre-vendeur");
+        enregistrer("Historique", PUBLIEE, null);
+
+        assertThat(annonceRepository.findByVendeurIdOrderByIdDesc(VENDEUR)).isEmpty();
+        // Un identifiant vide ne correspond pas aux annonces historiques (vendeur_id NULL).
+        assertThat(annonceRepository.findByVendeurIdOrderByIdDesc("")).isEmpty();
+    }
+
     private static Annonce annonce(String titre, String statut) {
         return new Annonce(null, titre, "Description", new BigDecimal("140.00"), statut);
     }
