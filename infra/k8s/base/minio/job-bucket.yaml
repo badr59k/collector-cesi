@@ -1,0 +1,171 @@
+# Creation idempotente du bucket prive des photos d'annonces.
+#
+# - Hook PostSync : Argo CD ne le lance qu'apres une synchronisation reussie, quand toutes les
+#   ressources sont Healthy (donc le Secret present et MinIO pret). Il est recree a chaque
+#   synchronisation (BeforeHookCreation) : le manifeste reste declaratif.
+# - "mc ready" attend en plus que MinIO reponde (utile hors Argo CD), dans la limite
+#   d'activeDeadlineSeconds.
+# - "mc mb --ignore-existing" ne fait rien si le bucket existe deja.
+# - "mc anonymous set private" retire tout acces anonyme : le bucket reste prive,
+#   seuls des clients authentifies (le backend) pourront lire ou ecrire.
+#
+# Le point d'entree de l'image minio-client est /usr/bin/mc : les args sont passes a mc.
+# Une etape par conteneur, executes dans l'ordre (initContainers puis conteneur principal).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: minio-bucket-photos
+  namespace: collector
+  labels:
+    app: minio-bucket-photos
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  # Reessaie tant que MinIO n'est pas encore pret, dans une limite de temps.
+  backoffLimit: 6
+  activeDeadlineSeconds: 600
+  template:
+    metadata:
+      labels:
+        app: minio-bucket-photos
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+
+      initContainers:
+        # 0. Attend que l'API S3 de MinIO soit disponible.
+        - name: attendre-minio
+          image: cgr.dev/chainguard/minio-client
+          imagePullPolicy: IfNotPresent
+          args: ["--config-dir", "/tmp/mc", "ready", "collector"]
+          env:
+            # Repertoire personnel inscriptible (systeme de fichiers racine en lecture seule).
+            - name: HOME
+              value: /tmp
+            - name: MINIO_ROOT_USER
+              valueFrom:
+                secretKeyRef:
+                  name: minio-credentials
+                  key: MINIO_ROOT_USER
+            - name: MINIO_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: minio-credentials
+                  key: MINIO_ROOT_PASSWORD
+            # Alias "collector" construit a l'execution depuis le Secret : aucun identifiant
+            # n'est ecrit dans le manifeste. Identifiants hexadecimaux (voir la documentation).
+            - name: MC_HOST_collector
+              value: "http://$(MINIO_ROOT_USER):$(MINIO_ROOT_PASSWORD)@minio.collector.svc.cluster.local:9000"
+          resources:
+            requests:
+              cpu: 20m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            privileged: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: mc-config
+              mountPath: /tmp
+
+        # 1. Cree le bucket s'il n'existe pas.
+        - name: creer-bucket
+          image: cgr.dev/chainguard/minio-client
+          imagePullPolicy: IfNotPresent
+          args: ["--config-dir", "/tmp/mc", "mb", "--ignore-existing", "collector/collector-annonces-photos"]
+          env:
+            # Repertoire personnel inscriptible (systeme de fichiers racine en lecture seule).
+            - name: HOME
+              value: /tmp
+            - name: MINIO_ROOT_USER
+              valueFrom:
+                secretKeyRef:
+                  name: minio-credentials
+                  key: MINIO_ROOT_USER
+            - name: MINIO_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: minio-credentials
+                  key: MINIO_ROOT_PASSWORD
+            # Alias "collector" construit a l'execution depuis le Secret : aucun identifiant
+            # n'est ecrit dans le manifeste. Identifiants hexadecimaux (voir la documentation).
+            - name: MC_HOST_collector
+              value: "http://$(MINIO_ROOT_USER):$(MINIO_ROOT_PASSWORD)@minio.collector.svc.cluster.local:9000"
+          resources:
+            requests:
+              cpu: 20m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            privileged: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: mc-config
+              mountPath: /tmp
+
+      containers:
+        # 2. Garantit qu'aucun acces anonyme n'est autorise sur le bucket.
+        - name: rendre-prive
+          image: cgr.dev/chainguard/minio-client
+          imagePullPolicy: IfNotPresent
+          args: ["--config-dir", "/tmp/mc", "anonymous", "set", "private", "collector/collector-annonces-photos"]
+          env:
+            # Repertoire personnel inscriptible (systeme de fichiers racine en lecture seule).
+            - name: HOME
+              value: /tmp
+            - name: MINIO_ROOT_USER
+              valueFrom:
+                secretKeyRef:
+                  name: minio-credentials
+                  key: MINIO_ROOT_USER
+            - name: MINIO_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: minio-credentials
+                  key: MINIO_ROOT_PASSWORD
+            # Alias "collector" construit a l'execution depuis le Secret : aucun identifiant
+            # n'est ecrit dans le manifeste. Identifiants hexadecimaux (voir la documentation).
+            - name: MC_HOST_collector
+              value: "http://$(MINIO_ROOT_USER):$(MINIO_ROOT_PASSWORD)@minio.collector.svc.cluster.local:9000"
+          resources:
+            requests:
+              cpu: 20m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            privileged: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: mc-config
+              mountPath: /tmp
+
+      volumes:
+        - name: mc-config
+          emptyDir:
+            sizeLimit: 10Mi

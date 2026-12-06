@@ -23,7 +23,10 @@ kubectl get applications -n argocd
 kubectl get pods -n collector
 kubectl rollout status deployment/annonces-service -n collector
 kubectl rollout status deployment/collector-frontend -n collector
+kubectl rollout status statefulset/minio -n collector
 ```
+
+Mise en place et vérifications de MinIO (digests, Secret scellé, bucket privé) : voir [MinIO](minio.md).
 
 ## Interfaces locales
 

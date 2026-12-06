@@ -60,6 +60,25 @@ jobs:
             fi
           done
 
+          # MinIO rendu : protections du Pod, image figee par digest et identifiants issus du Secret.
+          MINIO=$(awk 'BEGIN { RS = "---\n" } /\nkind: StatefulSet\n/ && /\n  name: minio\n/' "$RENDU")
+          test -n "$MINIO"
+          for attendu in "runAsNonRoot: true" "type: RuntimeDefault" "allowPrivilegeEscalation: false" \
+            "readOnlyRootFilesystem: true" "image: cgr.dev/chainguard/minio@sha256:" "name: minio-credentials"; do
+            if ! grep -qF "$attendu" <<< "$MINIO"; then
+              echo "::error::StatefulSet minio rendu sans '$attendu'"
+              exit 1
+            fi
+          done
+
+          # Sans Secret scelle minio-credentials, le Pod minio-0 ne demarre pas et Argo CD reste
+          # en attente : ce controle empeche de fusionner MinIO avant que le Secret soit versionne.
+          SECRET_MINIO=$(awk 'BEGIN { RS = "---\n" } /\nkind: SealedSecret\n/ && /\n  name: minio-credentials\n/' "$RENDU")
+          if [ -z "$SECRET_MINIO" ]; then
+            echo "::error::SealedSecret minio-credentials absent du rendu : voir docs/architecture/minio.md, etape 2"
+            exit 1
+          fi
+
       # Recherche les mauvaises configurations dans les manifests generes uniquement.
       - name: Analyser les manifests avec Trivy
         uses: aquasecurity/trivy-action@v0.36.0
