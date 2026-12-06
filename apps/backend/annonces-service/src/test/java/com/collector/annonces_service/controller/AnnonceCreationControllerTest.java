@@ -1,7 +1,7 @@
 package com.collector.annonces_service.controller;
 
 import com.collector.annonces_service.config.SecurityConfig;
-import com.collector.annonces_service.dto.AnnonceCreationRequest;
+import com.collector.annonces_service.dto.AnnonceRequest;
 import com.collector.annonces_service.dto.AnnonceResponse;
 import com.collector.annonces_service.security.RoleCollector;
 import com.collector.annonces_service.service.AnnonceService;
@@ -117,7 +117,7 @@ class AnnonceCreationControllerTest {
 
         // Le service recoit uniquement les champs du contrat et le "sub" du JWT.
         verify(annonceService).creerAnnonce(
-                eq(new AnnonceCreationRequest("Game Boy DMG-01", "Console de 1989", new BigDecimal("140.00"))),
+                eq(new AnnonceRequest("Game Boy DMG-01", "Console de 1989", new BigDecimal("140.00"))),
                 eq(VENDEUR));
     }
 

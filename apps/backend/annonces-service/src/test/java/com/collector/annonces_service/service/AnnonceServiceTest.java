@@ -1,6 +1,6 @@
 package com.collector.annonces_service.service;
 
-import com.collector.annonces_service.dto.AnnonceCreationRequest;
+import com.collector.annonces_service.dto.AnnonceRequest;
 import com.collector.annonces_service.dto.AnnonceResponse;
 import com.collector.annonces_service.model.Annonce;
 import com.collector.annonces_service.repository.AnnonceRepository;
@@ -78,8 +78,8 @@ class AnnonceServiceTest {
 
     // --- Creation ---
 
-    private static final AnnonceCreationRequest REQUETE =
-            new AnnonceCreationRequest("  Game Boy DMG-01 ", " Console de 1989  ", new BigDecimal("140.00"));
+    private static final AnnonceRequest REQUETE =
+            new AnnonceRequest("  Game Boy DMG-01 ", " Console de 1989  ", new BigDecimal("140.00"));
 
     @Test
     void creationImposeEnAttenteEtLeVendeurDuJwt() {
@@ -117,6 +117,77 @@ class AnnonceServiceTest {
     @ValueSource(strings = {"   "})
     void creationRefuseeSansIdentifiantVendeur(String vendeurId) {
         assertThatThrownBy(() -> annonceService.creerAnnonce(REQUETE, vendeurId))
+                .isInstanceOf(IllegalArgumentException.class);
+        verifyNoInteractions(annonceRepository);
+    }
+
+    // --- Modification ---
+
+    @Test
+    void modificationParLeProprietaireRemetEnAttenteEtConserveIdEtVendeur() {
+        Annonce publiee = annonce(7L, "Ancien titre", "99.00");
+        publiee.setVendeurId("vendeur-sub");
+        when(annonceRepository.findByIdAndVendeurId(7L, "vendeur-sub")).thenReturn(Optional.of(publiee));
+
+        AnnonceResponse modifiee = annonceService.modifierAnnonce(7L, REQUETE, "vendeur-sub");
+
+        assertThat(modifiee).isEqualTo(
+                new AnnonceResponse(7L, "Game Boy DMG-01", "Console de 1989", new BigDecimal("140.00"), "EN_ATTENTE"));
+        assertThat(publiee.getId()).isEqualTo(7L);
+        assertThat(publiee.getVendeurId()).isEqualTo("vendeur-sub");
+        assertThat(publiee.getStatut()).isEqualTo(Annonce.STATUT_EN_ATTENTE);
+    }
+
+    @Test
+    void modificationIntrouvablePourUnAutreVendeurOuUneAnnonceAbsente() {
+        // Le repository filtre deja sur le proprietaire : absente, d'un autre vendeur ou sans
+        // proprietaire donnent le meme resultat vide, donc la meme 404.
+        when(annonceRepository.findByIdAndVendeurId(7L, "autre-sub")).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> annonceService.modifierAnnonce(7L, REQUETE, "autre-sub"))
+                .isInstanceOf(AnnonceIntrouvableException.class);
+        // Aucune recherche sans filtre proprietaire, aucune ecriture.
+        verify(annonceRepository, never()).findById(anyLong());
+        verify(annonceRepository, never()).save(any());
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {"   "})
+    void modificationRefuseeSansIdentifiantVendeur(String vendeurId) {
+        assertThatThrownBy(() -> annonceService.modifierAnnonce(7L, REQUETE, vendeurId))
+                .isInstanceOf(IllegalArgumentException.class);
+        verifyNoInteractions(annonceRepository);
+    }
+
+    // --- Suppression ---
+
+    @Test
+    void suppressionParLeProprietaire() {
+        Annonce annonce = annonce(7L, "Game Boy DMG-01", "140.00");
+        annonce.setVendeurId("vendeur-sub");
+        when(annonceRepository.findByIdAndVendeurId(7L, "vendeur-sub")).thenReturn(Optional.of(annonce));
+
+        annonceService.supprimerAnnonce(7L, "vendeur-sub");
+
+        verify(annonceRepository).delete(annonce);
+    }
+
+    @Test
+    void suppressionIntrouvableNeSupprimeRien() {
+        when(annonceRepository.findByIdAndVendeurId(7L, "autre-sub")).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> annonceService.supprimerAnnonce(7L, "autre-sub"))
+                .isInstanceOf(AnnonceIntrouvableException.class);
+        verify(annonceRepository, never()).delete(any());
+        verify(annonceRepository, never()).deleteById(anyLong());
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {"   "})
+    void suppressionRefuseeSansIdentifiantVendeur(String vendeurId) {
+        assertThatThrownBy(() -> annonceService.supprimerAnnonce(7L, vendeurId))
                 .isInstanceOf(IllegalArgumentException.class);
         verifyNoInteractions(annonceRepository);
     }

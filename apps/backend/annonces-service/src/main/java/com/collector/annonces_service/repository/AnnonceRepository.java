@@ -14,4 +14,11 @@ public interface AnnonceRepository extends JpaRepository<Annonce, Long> {
 
     /** Annonce d'identifiant et de statut donnes ; vide si l'un des deux ne correspond pas. */
     Optional<Annonce> findByIdAndStatut(Long id, String statut);
+
+    /**
+     * Annonce d'identifiant donne appartenant a ce vendeur (WHERE id = ? AND vendeur_id = ?).
+     * Vide si l'annonce n'existe pas, appartient a un autre vendeur ou n'a pas de proprietaire
+     * (annonce historique, vendeur_id NULL : ne correspond a aucun vendeur).
+     */
+    Optional<Annonce> findByIdAndVendeurId(Long id, String vendeurId);
 }

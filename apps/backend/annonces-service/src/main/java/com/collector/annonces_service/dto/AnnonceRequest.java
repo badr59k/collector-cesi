@@ -10,7 +10,7 @@ import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 
 /**
- * Donnees qu'un vendeur peut fournir pour creer une annonce.
+ * Donnees qu'un vendeur peut saisir pour creer (POST) ou modifier (PUT) une annonce.
  *
  * <p>Ni le statut, ni le vendeur, ni l'identifiant ne font partie de ce contrat : ils sont
  * imposes par le serveur. Un champ en trop dans le JSON (par exemple "statut": "PUBLIEE")
@@ -20,7 +20,7 @@ import java.math.BigDecimal;
  * prix de 0,01 a 99 999 999,99 avec au plus deux decimales.
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
-public record AnnonceCreationRequest(
+public record AnnonceRequest(
         @NotBlank(message = "Le titre est obligatoire.")
         @Size(max = 120, message = "Le titre ne doit pas depasser 120 caracteres.")
         String titre,

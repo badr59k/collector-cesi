@@ -48,11 +48,13 @@ import java.util.List;
 public class SecurityConfig {
 
     /** Consultation publique des annonces : le catalogue ne demande pas de compte. */
+    /** Une annonce precise : identifiant numerique uniquement, meme motif que AnnonceController. */
+    static final String ANNONCE_PAR_ID = "/api/annonces/{id:[0-9]{1,18}}";
+
     static final String[] ANNONCES_PUBLIQUES = {
         "/api/annonces",
         "/api/annonces/bonjour",
-        // Detail : identifiant numerique uniquement, meme motif que AnnonceController.
-        "/api/annonces/{id:[0-9]{1,18}}"
+        ANNONCE_PAR_ID
     };
 
     /** Sondes Kubernetes (startup, liveness, readiness). */
@@ -129,6 +131,12 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.GET, SONDES_SANTE).permitAll()
                 // Creation d'annonce : vendeurs et administrateurs uniquement (401 sinon 403).
                 .requestMatchers(HttpMethod.POST, "/api/annonces")
+                    .hasAnyRole(RoleCollector.SELLER.name(), RoleCollector.ADMIN.name())
+                // Modification et suppression : memes roles ; la propriete de l'annonce est
+                // ensuite verifiee par le service (claim "sub"). PATCH reste ferme.
+                .requestMatchers(HttpMethod.PUT, ANNONCE_PAR_ID)
+                    .hasAnyRole(RoleCollector.SELLER.name(), RoleCollector.ADMIN.name())
+                .requestMatchers(HttpMethod.DELETE, ANNONCE_PAR_ID)
                     .hasAnyRole(RoleCollector.SELLER.name(), RoleCollector.ADMIN.name())
                 // Laisse Spring rendre la page d'erreur d'une requete deja autorisee.
                 .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()

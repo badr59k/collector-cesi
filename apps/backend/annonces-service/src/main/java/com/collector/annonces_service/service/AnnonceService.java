@@ -1,6 +1,6 @@
 package com.collector.annonces_service.service;
 
-import com.collector.annonces_service.dto.AnnonceCreationRequest;
+import com.collector.annonces_service.dto.AnnonceRequest;
 import com.collector.annonces_service.dto.AnnonceResponse;
 import com.collector.annonces_service.model.Annonce;
 import com.collector.annonces_service.repository.AnnonceRepository;
@@ -16,6 +16,10 @@ import java.util.List;
  * <p>Consultation publique du catalogue : seules les annonces PUBLIEE sont visibles.
  * Une annonce en attente, refusee ou inexistante est traitee de la meme facon (introuvable),
  * pour ne jamais reveler son existence.
+ *
+ * <p>Modification et suppression : reservees au proprietaire de l'annonce (claim "sub" du JWT).
+ * Une annonce d'un autre vendeur ou sans proprietaire est traitee comme introuvable, quel que
+ * soit le role de l'appelant.
  */
 @Service
 @Transactional(readOnly = true)
@@ -54,16 +58,56 @@ public class AnnonceService {
      * @param vendeurId identifiant Keycloak du vendeur, issu du claim "sub" du JWT valide
      */
     @Transactional
-    public AnnonceResponse creerAnnonce(AnnonceCreationRequest requete, String vendeurId) {
-        if (!StringUtils.hasText(vendeurId)) {
-            throw new IllegalArgumentException("Identifiant du vendeur absent");
-        }
+    public AnnonceResponse creerAnnonce(AnnonceRequest requete, String vendeurId) {
+        exigerVendeur(vendeurId);
         Annonce annonce = new Annonce();
+        appliquerSaisie(annonce, requete);
+        annonce.setVendeurId(vendeurId);
+        return AnnonceResponse.depuis(annonceRepository.save(annonce));
+    }
+
+    /**
+     * Modifie titre, description et prix d'une annonce du vendeur. L'identifiant et le vendeur
+     * sont conserves ; l'annonce repasse EN_ATTENTE pour une nouvelle moderation, meme si elle
+     * etait publiee.
+     *
+     * @throws AnnonceIntrouvableException si l'annonce n'existe pas ou n'appartient pas au vendeur
+     */
+    @Transactional
+    public AnnonceResponse modifierAnnonce(long id, AnnonceRequest requete, String vendeurId) {
+        Annonce annonce = annonceDuVendeur(id, vendeurId);
+        appliquerSaisie(annonce, requete);
+        // Entite geree : les changements sont ecrits en base a la validation de la transaction.
+        return AnnonceResponse.depuis(annonce);
+    }
+
+    /**
+     * Supprime definitivement une annonce du vendeur.
+     *
+     * @throws AnnonceIntrouvableException si l'annonce n'existe pas ou n'appartient pas au vendeur
+     */
+    @Transactional
+    public void supprimerAnnonce(long id, String vendeurId) {
+        annonceRepository.delete(annonceDuVendeur(id, vendeurId));
+    }
+
+    private Annonce annonceDuVendeur(long id, String vendeurId) {
+        exigerVendeur(vendeurId);
+        return annonceRepository.findByIdAndVendeurId(id, vendeurId)
+                .orElseThrow(() -> new AnnonceIntrouvableException(id));
+    }
+
+    /** Seuls les champs saisissables sont copies ; le statut est toujours impose par le serveur. */
+    private static void appliquerSaisie(Annonce annonce, AnnonceRequest requete) {
         annonce.setTitre(requete.titre().strip());
         annonce.setDescription(requete.description().strip());
         annonce.setPrix(requete.prix());
         annonce.setStatut(Annonce.STATUT_EN_ATTENTE);
-        annonce.setVendeurId(vendeurId);
-        return AnnonceResponse.depuis(annonceRepository.save(annonce));
+    }
+
+    private static void exigerVendeur(String vendeurId) {
+        if (!StringUtils.hasText(vendeurId)) {
+            throw new IllegalArgumentException("Identifiant du vendeur absent");
+        }
     }
 }

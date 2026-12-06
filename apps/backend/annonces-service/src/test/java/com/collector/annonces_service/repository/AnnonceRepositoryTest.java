@@ -104,6 +104,45 @@ class AnnonceRepositoryTest {
                 .isNull();
     }
 
+    // --- Recherche par proprietaire (PUT / DELETE) ---
+
+    private static final String VENDEUR = "6f1c2d3e-0000-4000-8000-00000000abcd";
+
+    @Test
+    void annonceDuVendeurTrouveePourSonProprietaire() {
+        Annonce annonce = annonce("Game Boy DMG-01", PUBLIEE);
+        annonce.setVendeurId(VENDEUR);
+        Long id = annonceRepository.saveAndFlush(annonce).getId();
+
+        assertThat(annonceRepository.findByIdAndVendeurId(id, VENDEUR))
+                .get()
+                .extracting(Annonce::getId)
+                .isEqualTo(id);
+    }
+
+    @Test
+    void annonceDuVendeurVidePourUnAutreVendeur() {
+        Annonce annonce = annonce("Game Boy DMG-01", PUBLIEE);
+        annonce.setVendeurId(VENDEUR);
+        Long id = annonceRepository.saveAndFlush(annonce).getId();
+
+        assertThat(annonceRepository.findByIdAndVendeurId(id, "autre-vendeur")).isEmpty();
+    }
+
+    @Test
+    void annonceHistoriqueSansVendeurNAppartientAPersonne() {
+        // vendeur_id NULL : "vendeur_id = ?" n'est jamais vrai en SQL, quel que soit l'appelant.
+        Long id = annonceRepository.saveAndFlush(annonce("Ancienne annonce", PUBLIEE)).getId();
+
+        assertThat(annonceRepository.findByIdAndVendeurId(id, VENDEUR)).isEmpty();
+        assertThat(annonceRepository.findByIdAndVendeurId(id, "")).isEmpty();
+    }
+
+    @Test
+    void annonceDuVendeurAbsenteVide() {
+        assertThat(annonceRepository.findByIdAndVendeurId(Long.MAX_VALUE, VENDEUR)).isEmpty();
+    }
+
     private static Annonce annonce(String titre, String statut) {
         return new Annonce(null, titre, "Description", new BigDecimal("140.00"), statut);
     }
