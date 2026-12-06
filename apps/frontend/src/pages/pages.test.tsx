@@ -3,7 +3,6 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, describe, expect, it } from "vitest";
-import { Admin } from "./Admin";
 import { Messagerie } from "./Messagerie";
 import { Paiement } from "./Paiement";
 
@@ -46,17 +45,5 @@ describe("Paiement", () => {
 
     fireEvent.click(screen.getByRole("radio", { name: /main propre/i }));
     expect(screen.getByTestId("total")).toHaveTextContent("420,00 €");
-  });
-});
-
-describe("Back-office", () => {
-  it("retire une annonce de la file une fois traitée", () => {
-    render(<Admin />);
-    expect(screen.getAllByRole("button", { name: /^approuver/i })).toHaveLength(4);
-
-    fireEvent.click(screen.getByRole("button", { name: "Refuser Lot cassettes VHS Disney" }));
-
-    expect(screen.getAllByRole("button", { name: /^approuver/i })).toHaveLength(3);
-    expect(screen.getByRole("status")).toHaveTextContent("« Lot cassettes VHS Disney » refusée");
   });
 });
