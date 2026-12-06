@@ -45,7 +45,8 @@ public class SecurityConfig {
     static final String[] ANNONCES_PUBLIQUES = {
         "/api/annonces",
         "/api/annonces/bonjour",
-        "/api/annonces/1"
+        // Detail : identifiant numerique uniquement, meme motif que AnnonceController.
+        "/api/annonces/{id:[0-9]{1,18}}"
     };
 
     /** Sondes Kubernetes (startup, liveness, readiness). */

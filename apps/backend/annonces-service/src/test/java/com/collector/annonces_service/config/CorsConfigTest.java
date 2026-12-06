@@ -1,6 +1,7 @@
 package com.collector.annonces_service.config;
 
 import com.collector.annonces_service.controller.AnnonceController;
+import com.collector.annonces_service.service.AnnonceService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -8,6 +9,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpMethod;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -34,6 +36,10 @@ class CorsConfigTest {
 
     @Autowired
     private MockMvc mockMvc;
+
+    // Le controleur depend du service ; ces tests ne portent que sur la securite.
+    @MockitoBean
+    private AnnonceService annonceService;
 
     // --- Requetes reelles ---
 
@@ -135,7 +141,7 @@ class CorsConfigTest {
 
     @Test
     void origineAutoriseeAvecJetonNOuvrePasUneRouteNonDeclaree() throws Exception {
-        mockMvc.perform(get("/api/annonces/2").header("Origin", VITE).with(jwt()))
+        mockMvc.perform(get("/api/annonces/brouillons").header("Origin", VITE).with(jwt()))
                 .andExpect(status().isForbidden());
     }
 

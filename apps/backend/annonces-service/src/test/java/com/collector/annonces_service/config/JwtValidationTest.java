@@ -1,6 +1,7 @@
 package com.collector.annonces_service.config;
 
 import com.collector.annonces_service.controller.AnnonceController;
+import com.collector.annonces_service.service.AnnonceService;
 import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.RSAKey;
@@ -30,6 +31,7 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.servlet.function.RouterFunction;
 import org.springframework.web.servlet.function.RouterFunctions;
@@ -70,7 +72,7 @@ class JwtValidationTest {
 
     private static final String ISSUER = "http://keycloak.test/realms/collector";
     private static final String KEY_ID = "collector-test";
-    private static final String ROUTE_NON_DECLAREE = "/api/annonces/2";
+    private static final String ROUTE_NON_DECLAREE = "/api/annonces/brouillons";
     /** Audiences d'un jeton Keycloak apres configuration du mapper Audience. */
     private static final List<String> AUDIENCES_KEYCLOAK = List.of("collector-api", "account");
 
@@ -80,6 +82,10 @@ class JwtValidationTest {
 
     @Autowired
     private MockMvc mockMvc;
+
+    // Le controleur depend du service ; ces tests ne portent que sur la securite.
+    @MockitoBean
+    private AnnonceService annonceService;
 
     @DynamicPropertySource
     static void configurerKeycloakDeTest(DynamicPropertyRegistry registry) {

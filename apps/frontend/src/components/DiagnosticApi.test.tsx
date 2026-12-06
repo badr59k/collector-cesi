@@ -48,7 +48,8 @@ describe("DiagnosticApi", () => {
     await lancerDiagnostic(client);
 
     expect(client.requete).toHaveBeenCalledWith(ROUTE_DIAGNOSTIC, { authentifie: true });
-    expect(ROUTE_DIAGNOSTIC).toBe("/api/annonces/2");
+    // Route non declaree cote backend : surtout pas un identifiant d'annonce, devenu public.
+    expect(ROUTE_DIAGNOSTIC).toBe("/api/annonces/brouillons");
   });
 
   it("affiche un diagnostic réussi pour un 403", async () => {

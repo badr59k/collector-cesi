@@ -4,6 +4,7 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
+import jakarta.persistence.Table;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.NoArgsConstructor;
@@ -14,7 +15,11 @@ import java.math.BigDecimal;
 @Setter
 @NoArgsConstructor
 @Entity
+@Table(name = "annonce")
 public class Annonce {
+
+    /** Seul statut visible du public : les annonces en attente ou refusees restent privees. */
+    public static final String STATUT_PUBLIEE = "PUBLIEE";
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
