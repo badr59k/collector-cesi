@@ -20,6 +20,6 @@ images:
 - digest: sha256:c90073e2dd925336519261e78d436ac47e59577694e8ca7fe92f003dadaa6b8f
   name: ghcr.io/badr59k/collector-annonces
   newName: ghcr.io/badr59k/collector-annonces
-- digest: sha256:594a2afa080020cf05a553b4df0c57e32cb49d3f98aeffd94a2590a947cd6b04
+- digest: sha256:db4a168043cc4ba7978f2bcb7038a2f65abe679bbc944322d643ddd87e532214
   name: ghcr.io/badr59k/collector-frontend
   newName: ghcr.io/badr59k/collector-frontend
