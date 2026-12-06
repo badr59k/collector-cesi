@@ -12,6 +12,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
 import org.springframework.security.oauth2.jwt.JwsHeader;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
@@ -27,7 +29,11 @@ import java.io.UncheckedIOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.List;
+import java.util.Map;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.response.SecurityMockMvcResultMatchers.authenticated;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -120,15 +126,64 @@ class JwtValidationTest {
     }
 
     private static String signer(RSAKey cle, String issuer, Instant expiration) {
+        return signer(cle, issuer, expiration, Map.of());
+    }
+
+    private static String signer(RSAKey cle, String issuer, Instant expiration, Map<String, Object> claimsEnPlus) {
         NimbusJwtEncoder encodeur = new NimbusJwtEncoder(new ImmutableJWKSet<>(new JWKSet(cle)));
         JwtClaimsSet claims = JwtClaimsSet.builder()
                 .issuer(issuer)
                 .subject("utilisateur-test")
                 .issuedAt(expiration.minusSeconds(600))
                 .expiresAt(expiration)
+                .claims(c -> c.putAll(claimsEnPlus))
                 .build();
         JwsHeader entete = JwsHeader.with(SignatureAlgorithm.RS256).keyId(cle.getKeyID()).build();
         return encodeur.encode(JwtEncoderParameters.from(entete, claims)).getTokenValue();
+    }
+
+    // --- Roles realm Keycloak, de la signature du jeton jusqu'aux autorites Spring ---
+    // Ces tests verifient les autorites attribuees, pas des droits CRUD : aucun endpoint
+    // protege par role n'existe encore.
+
+    @Test
+    void jetonBuyerNeRecoitNiRoleSellerNiRoleAdmin() throws Exception {
+        String jeton = signer(CLE_KEYCLOAK, ISSUER, Instant.now().plusSeconds(300), roles("BUYER"));
+
+        mockMvc.perform(get("/api/annonces").header("Authorization", "Bearer " + jeton))
+                .andExpect(status().isOk())
+                .andExpect(authenticated().withAuthentication(auth -> assertThat(autorites(auth))
+                        .contains("ROLE_BUYER")
+                        .doesNotContain("ROLE_SELLER", "ROLE_ADMIN")));
+    }
+
+    @Test
+    void jetonAdminRecoitRoleAdmin() throws Exception {
+        String jeton = signer(CLE_KEYCLOAK, ISSUER, Instant.now().plusSeconds(300), roles("ADMIN"));
+
+        mockMvc.perform(get("/api/annonces").header("Authorization", "Bearer " + jeton))
+                .andExpect(status().isOk())
+                .andExpect(authenticated().withAuthentication(auth -> assertThat(autorites(auth))
+                        .contains("ROLE_ADMIN")
+                        .doesNotContain("ROLE_BUYER", "ROLE_SELLER")));
+    }
+
+    @Test
+    void jetonSansRealmAccessNeRecoitAucunRoleCollector() throws Exception {
+        String jeton = signer(CLE_KEYCLOAK, ISSUER, Instant.now().plusSeconds(300));
+
+        mockMvc.perform(get("/api/annonces").header("Authorization", "Bearer " + jeton))
+                .andExpect(status().isOk())
+                .andExpect(authenticated().withAuthentication(auth -> assertThat(autorites(auth))
+                        .doesNotContain("ROLE_BUYER", "ROLE_SELLER", "ROLE_ADMIN")));
+    }
+
+    private static Map<String, Object> roles(String... roles) {
+        return Map.of("realm_access", Map.of("roles", List.of(roles)));
+    }
+
+    private static List<String> autorites(Authentication authentification) {
+        return authentification.getAuthorities().stream().map(GrantedAuthority::getAuthority).toList();
     }
 
     private static RSAKey genererCle() {

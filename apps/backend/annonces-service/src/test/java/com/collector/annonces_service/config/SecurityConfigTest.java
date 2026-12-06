@@ -9,13 +9,19 @@ import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.authentication.TestingAuthenticationToken;
+import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.context.SecurityContextImpl;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.security.web.authentication.rememberme.RememberMeAuthenticationFilter;
 import org.springframework.security.web.authentication.www.BasicAuthenticationFilter;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.test.web.servlet.MockMvc;
+
+import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.startsWith;
@@ -124,5 +130,23 @@ class SecurityConfigTest {
                 .noneMatch(BasicAuthenticationFilter.class::isInstance)
                 .noneMatch(UsernamePasswordAuthenticationFilter.class::isInstance)
                 .noneMatch(RememberMeAuthenticationFilter.class::isInstance);
+    }
+
+    // --- Autorites issues du JWT ---
+
+    @Test
+    void convertisseurBrancheConserveLesScopesEtAjouteLesRolesRealm(
+            @Autowired JwtAuthenticationConverter convertisseur) {
+        Jwt jwt = Jwt.withTokenValue("jeton")
+                .header("alg", "RS256")
+                .subject("utilisateur-test")
+                .claim("scope", "openid profile")
+                .claim("realm_access", Map.of("roles", List.of("SELLER")))
+                .build();
+
+        assertThat(convertisseur.convert(jwt).getAuthorities())
+                .extracting(GrantedAuthority::getAuthority)
+                .contains("SCOPE_openid", "SCOPE_profile", "ROLE_SELLER")
+                .doesNotContain("ROLE_BUYER", "ROLE_ADMIN");
     }
 }

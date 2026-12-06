@@ -1,13 +1,16 @@
 package com.collector.annonces_service.config;
 
+import com.collector.annonces_service.security.KeycloakRealmRoleConverter;
 import jakarta.servlet.DispatcherType;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
-import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.oauth2.server.resource.authentication.DelegatingJwtGrantedAuthoritiesConverter;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
+import org.springframework.security.oauth2.server.resource.authentication.JwtGrantedAuthoritiesConverter;
 import org.springframework.security.web.SecurityFilterChain;
 
 /**
@@ -19,6 +22,11 @@ import org.springframework.security.web.SecurityFilterChain;
  *
  * <p>Les jetons sont des JWT Keycloak valides par Spring Security
  * (signature via le JWKS, claim "iss", expiration). Voir application.properties.
+ *
+ * <p>Les roles realm Keycloak deviennent ROLE_BUYER, ROLE_SELLER et ROLE_ADMIN
+ * (voir {@link KeycloakRealmRoleConverter}). Une future route se protege par role,
+ * par exemple {@code .requestMatchers(HttpMethod.POST, "/api/...").hasRole(RoleCollector.SELLER.name())},
+ * placee avant {@code anyRequest().denyAll()}.
  */
 @Configuration
 public class SecurityConfig {
@@ -36,8 +44,22 @@ public class SecurityConfig {
         "/actuator/health/**"
     };
 
+    /**
+     * Autorites d'un JWT authentifie : scopes OAuth2 (SCOPE_*, comportement standard
+     * de Spring Security) et roles realm Keycloak (ROLE_*).
+     */
     @Bean
-    SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+    JwtAuthenticationConverter jwtAuthenticationConverter() {
+        JwtAuthenticationConverter convertisseur = new JwtAuthenticationConverter();
+        convertisseur.setJwtGrantedAuthoritiesConverter(new DelegatingJwtGrantedAuthoritiesConverter(
+                new JwtGrantedAuthoritiesConverter(),
+                new KeycloakRealmRoleConverter()));
+        return convertisseur;
+    }
+
+    @Bean
+    SecurityFilterChain securityFilterChain(HttpSecurity http,
+            JwtAuthenticationConverter jwtAuthenticationConverter) throws Exception {
         http
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers(HttpMethod.GET, ANNONCES_PUBLIQUES).permitAll()
@@ -46,7 +68,8 @@ public class SecurityConfig {
                 .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                 // Refus par defaut de tout ce qui n'est pas explicitement autorise.
                 .anyRequest().denyAll())
-            .oauth2ResourceServer(oauth2 -> oauth2.jwt(Customizer.withDefaults()))
+            .oauth2ResourceServer(oauth2 -> oauth2
+                .jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter)))
             // API stateless : aucune session HTTP, chaque requete porte son jeton.
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             // CSRF desactive : alerte CodeQL java/spring-disabled-csrf-protection traitee comme
