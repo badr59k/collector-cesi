@@ -2,8 +2,14 @@
 
 import { act, cleanup, render, screen } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
+
+// Catalogue vide : aucun appel reseau pendant les tests de navigation.
+vi.mock("./lib/api", async (importOriginal) => {
+  const original = await importOriginal<typeof import("./lib/api")>();
+  return { ...original, api: { requete: vi.fn().mockResolvedValue([]) } };
+});
 
 function allerA(hash: string) {
   act(() => {
@@ -29,10 +35,8 @@ describe("App", () => {
       }),
     ).toBeInTheDocument();
 
-    // Les rayons et les nouveautés sont affichés.
-    expect(
-      screen.getByRole("button", { name: /figurines/i }),
-    ).toBeInTheDocument();
+    // Le rayon unique et la grille du catalogue sont affichés.
+    expect(screen.getByRole("button", { name: /tout/i })).toBeInTheDocument();
     expect(
       screen.getByRole("heading", { name: /frais du jour/i }),
     ).toBeInTheDocument();
