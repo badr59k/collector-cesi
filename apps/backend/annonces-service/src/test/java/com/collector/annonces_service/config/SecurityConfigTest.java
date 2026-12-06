@@ -1,6 +1,7 @@
 package com.collector.annonces_service.config;
 
 import com.collector.annonces_service.controller.AnnonceController;
+import com.collector.annonces_service.service.AnnonceService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -18,6 +19,7 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 import org.springframework.security.web.authentication.rememberme.RememberMeAuthenticationFilter;
 import org.springframework.security.web.authentication.www.BasicAuthenticationFilter;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.util.List;
@@ -46,8 +48,12 @@ class SecurityConfigTest {
     @Autowired
     private MockMvc mockMvc;
 
+    // Le controleur depend du service ; ces tests ne portent que sur la securite.
+    @MockitoBean
+    private AnnonceService annonceService;
+
     @ParameterizedTest
-    @ValueSource(strings = {"/api/annonces", "/api/annonces/bonjour", "/api/annonces/1"})
+    @ValueSource(strings = {"/api/annonces", "/api/annonces/bonjour", "/api/annonces/1", "/api/annonces/42"})
     void annoncesPubliquesAccessiblesSansJeton(String url) throws Exception {
         mockMvc.perform(get(url))
                 .andExpect(status().isOk());
@@ -65,10 +71,18 @@ class SecurityConfigTest {
 
     @Test
     void routeNonDeclareeRefuseeSansJeton() throws Exception {
-        mockMvc.perform(get("/api/annonces/2"))
+        mockMvc.perform(get("/api/annonces/brouillons"))
                 .andExpect(status().isUnauthorized())
                 // Spring Security 7 ajoute des parametres (resource_metadata) apres "Bearer".
                 .andExpect(header().string("WWW-Authenticate", startsWith("Bearer")));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/api/annonces/abc", "/api/annonces/1x", "/api/annonces/1234567890123456789"})
+    void detailNonNumeriqueOuTropLongNonOuvert(String url) throws Exception {
+        // Seuls les identifiants numeriques (1 a 18 chiffres) sont publics.
+        mockMvc.perform(get(url))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test
@@ -88,7 +102,7 @@ class SecurityConfigTest {
     @Test
     void routeNonDeclareeRefuseeMemeAvecJetonValide() throws Exception {
         // Refus par defaut : etre authentifie ne suffit pas pour une route non declaree.
-        mockMvc.perform(get("/api/annonces/2").with(jwt()))
+        mockMvc.perform(get("/api/annonces/brouillons").with(jwt()))
                 .andExpect(status().isForbidden());
     }
 
@@ -120,7 +134,7 @@ class SecurityConfigTest {
         sessionVictime.setAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY,
                 new SecurityContextImpl(new TestingAuthenticationToken("victime", null, "ROLE_USER")));
 
-        mockMvc.perform(get("/api/annonces/2").session(sessionVictime))
+        mockMvc.perform(get("/api/annonces/brouillons").session(sessionVictime))
                 .andExpect(status().isUnauthorized());
     }
 
