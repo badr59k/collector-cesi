@@ -25,6 +25,9 @@ public class Annonce {
     /** Statut impose a toute nouvelle annonce, en attente de moderation. */
     public static final String STATUT_EN_ATTENTE = "EN_ATTENTE";
 
+    /** Annonce refusee par un administrateur : definitivement invisible du public. */
+    public static final String STATUT_REFUSEE = "REFUSEE";
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;

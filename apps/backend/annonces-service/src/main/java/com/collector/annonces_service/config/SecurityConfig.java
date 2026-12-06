@@ -51,6 +51,12 @@ public class SecurityConfig {
     /** Une annonce precise : identifiant numerique uniquement, meme motif que AnnonceController. */
     static final String ANNONCE_PAR_ID = "/api/annonces/{id:[0-9]{1,18}}";
 
+    /** Decisions de moderation sur une annonce precise ; aucune autre action n'est ouverte. */
+    static final String[] MODERATION_ANNONCE = {
+        "/api/admin/annonces/{id:[0-9]{1,18}}/approuver",
+        "/api/admin/annonces/{id:[0-9]{1,18}}/refuser"
+    };
+
     static final String[] ANNONCES_PUBLIQUES = {
         "/api/annonces",
         "/api/annonces/bonjour",
@@ -138,6 +144,12 @@ public class SecurityConfig {
                     .hasAnyRole(RoleCollector.SELLER.name(), RoleCollector.ADMIN.name())
                 .requestMatchers(HttpMethod.DELETE, ANNONCE_PAR_ID)
                     .hasAnyRole(RoleCollector.SELLER.name(), RoleCollector.ADMIN.name())
+                // Moderation : administrateurs uniquement (401 sans jeton, 403 sans role ADMIN).
+                // Un administrateur ne peut pas moderer sa propre annonce (verifie par le service).
+                .requestMatchers(HttpMethod.GET, "/api/admin/annonces/en-attente")
+                    .hasRole(RoleCollector.ADMIN.name())
+                .requestMatchers(HttpMethod.POST, MODERATION_ANNONCE)
+                    .hasRole(RoleCollector.ADMIN.name())
                 // Laisse Spring rendre la page d'erreur d'une requete deja autorisee.
                 .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                 // Refus par defaut de tout ce qui n'est pas explicitement autorise.

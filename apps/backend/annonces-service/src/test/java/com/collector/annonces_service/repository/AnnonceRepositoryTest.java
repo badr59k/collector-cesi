@@ -143,6 +143,68 @@ class AnnonceRepositoryTest {
         assertThat(annonceRepository.findByIdAndVendeurId(Long.MAX_VALUE, VENDEUR)).isEmpty();
     }
 
+    // --- Decision de moderation (UPDATE conditionnel) ---
+
+    private static final String MODERATEUR = "a0000000-0000-4000-8000-000000000001";
+
+    private int moderer(Long id, String nouveauStatut) {
+        return annonceRepository.changerStatutSiModerable(id, Annonce.STATUT_EN_ATTENTE, nouveauStatut, MODERATEUR);
+    }
+
+    @Test
+    void moderationDUneAnnonceEnAttente() {
+        Annonce annonce = annonce("Game Boy DMG-01", Annonce.STATUT_EN_ATTENTE);
+        annonce.setVendeurId(VENDEUR);
+        Long id = annonceRepository.saveAndFlush(annonce).getId();
+
+        assertThat(moderer(id, PUBLIEE)).isEqualTo(1);
+        assertThat(annonceRepository.findById(id)).get()
+                .satisfies(lue -> {
+                    assertThat(lue.getStatut()).isEqualTo(PUBLIEE);
+                    assertThat(lue.getVendeurId()).isEqualTo(VENDEUR);
+                });
+    }
+
+    @Test
+    void moderationSansEffetSiLAnnonceNEstPlusEnAttente() {
+        Long publiee = annonceRepository.saveAndFlush(annonce("Deja publiee", PUBLIEE)).getId();
+        Long refusee = annonceRepository.saveAndFlush(annonce("Deja refusee", Annonce.STATUT_REFUSEE)).getId();
+
+        assertThat(moderer(publiee, Annonce.STATUT_REFUSEE)).isZero();
+        assertThat(moderer(refusee, PUBLIEE)).isZero();
+        assertThat(annonceRepository.findById(publiee)).get().extracting(Annonce::getStatut).isEqualTo(PUBLIEE);
+        assertThat(annonceRepository.findById(refusee)).get()
+                .extracting(Annonce::getStatut).isEqualTo(Annonce.STATUT_REFUSEE);
+    }
+
+    @Test
+    void moderationSansEffetSurSaPropreAnnonce() {
+        Annonce annonce = annonce("Annonce du moderateur", Annonce.STATUT_EN_ATTENTE);
+        annonce.setVendeurId(MODERATEUR);
+        Long id = annonceRepository.saveAndFlush(annonce).getId();
+
+        assertThat(moderer(id, PUBLIEE)).isZero();
+        assertThat(annonceRepository.findById(id)).get()
+                .extracting(Annonce::getStatut).isEqualTo(Annonce.STATUT_EN_ATTENTE);
+    }
+
+    @Test
+    void annonceHistoriqueModerableEtToujoursSansProprietaire() {
+        Long id = annonceRepository.saveAndFlush(annonce("Ancienne annonce", Annonce.STATUT_EN_ATTENTE)).getId();
+
+        assertThat(moderer(id, PUBLIEE)).isEqualTo(1);
+        assertThat(annonceRepository.findById(id)).get()
+                .satisfies(lue -> {
+                    assertThat(lue.getStatut()).isEqualTo(PUBLIEE);
+                    assertThat(lue.getVendeurId()).isNull();
+                });
+    }
+
+    @Test
+    void moderationDUneAnnonceAbsenteSansEffet() {
+        assertThat(moderer(Long.MAX_VALUE, PUBLIEE)).isZero();
+    }
+
     private static Annonce annonce(String titre, String statut) {
         return new Annonce(null, titre, "Description", new BigDecimal("140.00"), statut);
     }

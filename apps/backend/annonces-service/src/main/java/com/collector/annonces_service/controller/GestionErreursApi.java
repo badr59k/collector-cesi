@@ -1,6 +1,8 @@
 package com.collector.annonces_service.controller;
 
 import com.collector.annonces_service.service.AnnonceIntrouvableException;
+import com.collector.annonces_service.service.AutoModerationInterditeException;
+import com.collector.annonces_service.service.TransitionStatutInterditeException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -26,6 +28,24 @@ public class GestionErreursApi {
         ProblemDetail probleme = ProblemDetail.forStatusAndDetail(
                 HttpStatus.NOT_FOUND, "Aucune annonce ne correspond a cet identifiant.");
         probleme.setTitle("Annonce introuvable");
+        return probleme;
+    }
+
+    /** Decision de moderation sur une annonce qui n'est plus (ou pas) en attente. */
+    @ExceptionHandler(TransitionStatutInterditeException.class)
+    ProblemDetail transitionInterdite() {
+        ProblemDetail probleme = ProblemDetail.forStatusAndDetail(
+                HttpStatus.CONFLICT, "Seule une annonce en attente de moderation peut etre approuvee ou refusee.");
+        probleme.setTitle("Transition de statut interdite");
+        return probleme;
+    }
+
+    /** Un administrateur qui est aussi le vendeur de l'annonce ne peut pas la moderer. */
+    @ExceptionHandler(AutoModerationInterditeException.class)
+    ProblemDetail autoModerationInterdite() {
+        ProblemDetail probleme = ProblemDetail.forStatusAndDetail(
+                HttpStatus.FORBIDDEN, "Une annonce ne peut pas etre moderee par son propre vendeur.");
+        probleme.setTitle("Moderation interdite");
         return probleme;
     }
 
