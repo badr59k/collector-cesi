@@ -1,37 +1,99 @@
-import { useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { DiagnosticApi } from "../components/DiagnosticApi";
-import { Icone } from "../components/Icone";
-import { NavEspace, Page, Photo } from "../components/Layout";
-import { calculerCommission, formaterPrix } from "../lib/regles";
+import { NavEspace, Page } from "../components/Layout";
+import { ErreurApi } from "../lib/api";
+import {
+  DESCRIPTION_MAX,
+  listerMesAnnonces,
+  messageErreur,
+  modifierAnnonce,
+  supprimerAnnonce,
+  TITRE_MAX,
+  validerSaisie,
+  type Annonce,
+  type SaisieAnnonce,
+} from "../lib/annonces";
+import { keycloak } from "../lib/keycloak";
+import { formaterPrix } from "../lib/regles";
 import { lien } from "../lib/router";
 import { ecart } from "../lib/style";
 
-type Transaction = {
-  titre: string;
-  statut: string;
-  rose?: boolean;
-  blanc?: boolean;
-  detail: string;
-  montant: number;
-  action: string;
-  etape: 1 | 2 | 3 | 4;
+/** Libelle et style de chaque statut renvoye par l'API. */
+const STATUTS: Record<string, { libelle: string; classe: string }> = {
+  EN_ATTENTE: { libelle: "En attente de validation", classe: "tag tag-blanc" },
+  PUBLIEE: { libelle: "Publiée", classe: "tag" },
+  REFUSEE: { libelle: "Refusée", classe: "tag tag-rose" },
 };
 
-const ACHATS: Transaction[] = [
-  { titre: "Figurine Boba Fett Kenner 1979", statut: "Expédié", detail: "Galaxie 80 · Colissimo 6A1234567890", montant: 428.9, action: "Contacter", etape: 2 },
-  { titre: "Vinyle Daft Punk « Homework »", statut: "Reçu · à noter", rose: true, detail: "Sillons · livré le 2 nov.", montant: 185.9, action: "Confirmer réception", etape: 3 },
-];
+type ChampSaisie = keyof SaisieAnnonce;
 
-const VENTES: Transaction[] = [
-  { titre: "Game Boy DMG-01 + Tetris", statut: "Payé · à expédier", rose: true, detail: "Acheteuse : Léa P. · avant le 7 nov.", montant: 140, action: "Ajouter le suivi", etape: 1 },
-  { titre: "Tamagotchi Bandai 1997", statut: "Expédié", detail: "Acheteur : Hugo R.", montant: 75, action: "Conversation", etape: 2 },
-  { titre: "Album Panini Mexico 86", statut: "Fonds versés", blanc: true, detail: "Acheteuse : Nadia B.", montant: 95, action: "Détail", etape: 4 },
-];
+/** Edition en cours : la saisie est independante de la liste, qu'une actualisation n'ecrase pas. */
+type Edition = { id: number; statutInitial: string; saisie: SaisieAnnonce; touches: Partial<Record<ChampSaisie, boolean>> };
+
+/** Message apres une action : texte fixe, jamais de jeton ni de detail technique. */
+type Retour =
+  | { type: "succes"; texte: string }
+  | { type: "erreur"; texte: string; actualiser: boolean; reconnexion: boolean };
+
+/** Prix en texte francais pour preremplir le formulaire (79.9 -> « 79,90 »). */
+function prixEnSaisie(prix: number): string {
+  return prix.toFixed(2).replace(".", ",");
+}
+
+/** Prenom ou identifiant Keycloak, s'il est present dans le jeton ; rien sinon. */
+function nomUtilisateur(): string | null {
+  const jeton = keycloak.tokenParsed as Record<string, unknown> | undefined;
+  for (const claim of ["given_name", "preferred_username"]) {
+    const valeur = jeton?.[claim];
+    if (typeof valeur === "string" && valeur.trim()) return valeur.trim();
+  }
+  return null;
+}
+
+function messageListe(erreur: unknown): string {
+  if (erreur instanceof ErreurApi && erreur.type === "non-authentifie") {
+    return "Ta session a expiré ou tu n'es plus connecté. Reconnecte-toi pour retrouver tes annonces.";
+  }
+  if (erreur instanceof ErreurApi && erreur.type === "interdit") {
+    return "Ton compte n'a pas les droits de vendeur nécessaires pour consulter ces annonces.";
+  }
+  return messageErreur(erreur);
+}
+
+/** Erreur d'une modification ou d'une suppression : on ne promet jamais un etat que l'on ignore. */
+function retourErreur(erreur: unknown, action: "modification" | "suppression"): Retour {
+  const erreurRetour = (texte: string, actualiser = true, reconnexion = false): Retour => ({ type: "erreur", texte, actualiser, reconnexion });
+  if (!(erreur instanceof ErreurApi)) {
+    return erreurRetour("Une erreur inattendue est survenue. Actualise tes annonces avant de réessayer.");
+  }
+  switch (erreur.type) {
+    case "non-authentifie":
+      return erreurRetour("Ta session a expiré ou tu n'es plus connecté. Reconnecte-toi, puis réessaie.", false, true);
+    case "interdit":
+      return erreurRetour("Action refusée : ton compte n'a pas les droits nécessaires.", false);
+    case "reseau":
+      return erreurRetour(
+        action === "modification"
+          ? "Impossible de confirmer la modification : elle a peut-être été enregistrée. Actualise tes annonces avant de réessayer."
+          : "Impossible de confirmer la suppression : elle a peut-être été appliquée. Actualise tes annonces avant de réessayer.",
+      );
+    default:
+      if (erreur.statut === 400) {
+        return erreurRetour("Le serveur a refusé les données. Vérifie le titre, la description et le prix, puis réessaie.", false);
+      }
+      if (erreur.statut === 404) {
+        return erreurRetour("Cette annonce est introuvable ou n'est plus accessible.");
+      }
+      if (erreur.statut !== undefined && erreur.statut >= 500) {
+        return erreurRetour(`Erreur du serveur Collector (${erreur.statut}). Actualise tes annonces, puis réessaie dans quelques instants.`);
+      }
+      return erreurRetour(erreur.message);
+  }
+}
 
 export function Espace() {
-  const [onglet, setOnglet] = useState<"achats" | "ventes">("achats");
-  const [note, setNote] = useState(0);
-  const lignes = onglet === "achats" ? ACHATS : VENTES;
+  const nom = nomUtilisateur();
+  const estVendeur = keycloak.hasRealmRole("SELLER") || keycloak.hasRealmRole("ADMIN");
 
   return (
     <Page>
@@ -42,169 +104,444 @@ export function Espace() {
           <div className="row between" style={{ alignItems: "flex-end" }}>
             <div>
               <p className="mono-b" style={{ marginBottom: 6 }}>
-                Salut Badr
+                {nom ? `Bienvenue, ${nom}` : "Bienvenue"}
               </p>
               <h1 className="disp titre-l">
                 Ton QG<span className="point">.</span>
               </h1>
             </div>
-            <a href={lien("vendre")} className="btn btn-rose">
-              + Mettre en vente
-            </a>
+            {estVendeur ? (
+              <a href={lien("vendre")} className="btn btn-rose">
+                + Mettre en vente
+              </a>
+            ) : null}
           </div>
 
-          <div className="grid-stats">
-            <Stat libelle="Achats en cours" valeur="2" />
-            <Stat libelle="Ventes en cours" valeur="3" />
-            <Stat libelle="À noter" valeur="1" classe="bg-rose" />
-            <Stat libelle="Gains dispo" valeur={formaterPrix(256.5)} classe="bg-noir" />
-          </div>
+          {estVendeur ? (
+            <MesAnnonces />
+          ) : (
+            <section className="box pad-s stack" aria-labelledby="mes-annonces" style={ecart(10)}>
+              <h2 id="mes-annonces" className="disp titre-s">
+                Mes annonces
+              </h2>
+              <p>La gestion des annonces est réservée aux comptes vendeurs.</p>
+            </section>
+          )}
 
           {/* Diagnostic temporaire, absent du build de production. */}
           {import.meta.env.DEV ? <DiagnosticApi /> : null}
-
-          <div className="split" style={ecart(28)}>
-            <section className="box main" aria-label="Transactions en cours" style={{ flexBasis: 460 }}>
-              <div role="tablist" aria-label="Type de transaction" className="onglets" style={{ borderBottom: "var(--bord)" }}>
-                <button type="button" role="tab" className="onglet" aria-selected={onglet === "achats"} onClick={() => setOnglet("achats")}>
-                  Mes achats ({ACHATS.length})
-                </button>
-                <button type="button" role="tab" className="onglet" aria-selected={onglet === "ventes"} onClick={() => setOnglet("ventes")}>
-                  Mes ventes ({VENTES.length})
-                </button>
-              </div>
-              <div role="tabpanel" style={{ padding: "0 18px" }}>
-                {lignes.map((t) => (
-                  <LigneTransaction key={t.titre} t={t} vente={onglet === "ventes"} />
-                ))}
-                <p className="mono-b" style={{ fontSize: 11, margin: "12px 0 16px" }}>
-                  Payé → expédié → reçu → fonds versés au vendeur
-                </p>
-              </div>
-            </section>
-
-            <div className="side stack" style={ecart(28)}>
-              <section className="box pad-s" aria-labelledby="notifs">
-                <div className="row between" style={{ marginBottom: 8 }}>
-                  <h2 id="notifs" className="disp titre-s">
-                    Notifs
-                  </h2>
-                  <a href={lien("preferences")} className="mono-b petit">
-                    Régler
-                  </a>
-                </div>
-                <ul style={{ listStyle: "none", margin: 0, padding: 0, fontSize: 14 }}>
-                  <Notif tag={<span className="tag tag-rose">Baisse de prix</span>} texte="Cassette V2000 « Blade Runner » : 80 € → 65 €" quand="Il y a 2 h" />
-                  <Notif tag={<span className="tag tag-jaune">Intérêt · Star Wars</span>} texte="Nouveau : Figurine Dark Vador Kenner 1978" quand="Il y a 5 h" />
-                  <Notif
-                    tag={
-                      <span className="tag">
-                        <Icone nom="coche" taille={14} />
-                        Annonce validée
-                      </span>
-                    }
-                    texte="Ta Game Boy DMG-01 est en ligne"
-                    quand="Hier"
-                    dernier
-                  />
-                </ul>
-              </section>
-
-              <section className="box bg-rose pad-s" aria-labelledby="noter">
-                <h2 id="noter" className="disp titre-s">
-                  Note le vendeur
-                </h2>
-                <p className="mono-b petit" style={{ margin: "4px 0 10px" }}>
-                  Vinyle « Homework » · boutique Sillons
-                </p>
-                <div role="radiogroup" aria-label="Note sur 5" className="row" style={ecart(6)}>
-                  {[1, 2, 3, 4, 5].map((n) => (
-                    <button
-                      key={n}
-                      type="button"
-                      role="radio"
-                      aria-checked={note === n}
-                      aria-label={`${n} étoile${n > 1 ? "s" : ""}`}
-                      onClick={() => setNote(n)}
-                      className="btn-icone"
-                      style={n <= note ? { background: "var(--noir)", color: "var(--jaune)", width: 44, height: 44 } : { width: 44, height: 44 }}
-                    >
-                      <Icone nom="etoile" taille={24} />
-                    </button>
-                  ))}
-                </div>
-                <label htmlFor="commentaire" className="sr-only">
-                  Commentaire
-                </label>
-                <textarea id="commentaire" className="champ" rows={3} style={{ marginTop: 10 }} placeholder="Ton avis (facultatif)" />
-                <button type="button" className="btn" style={{ marginTop: 10 }}>
-                  Publier
-                </button>
-              </section>
-            </div>
-          </div>
         </div>
       </div>
     </Page>
   );
 }
 
-function Stat({ libelle, valeur, classe = "" }: { libelle: string; valeur: string; classe?: string }) {
+function MesAnnonces() {
+  const [annonces, setAnnonces] = useState<Annonce[] | null>(null);
+  const [chargement, setChargement] = useState(true);
+  const [erreurListe, setErreurListe] = useState<unknown>(null);
+  const [edition, setEdition] = useState<Edition | null>(null);
+  const [aSupprimer, setASupprimer] = useState<number | null>(null);
+  const [enCours, setEnCours] = useState<ReadonlySet<number>>(new Set());
+  const [retour, setRetour] = useState<Retour | null>(null);
+
+  // Verrou synchrone par annonce : pas de double envoi ni d'actions concurrentes sur une annonce.
+  const actionsEnCours = useRef(new Set<number>());
+  // Seule la derniere lecture de la liste peut mettre a jour l'affichage.
+  const derniereLecture = useRef(0);
+  const lectureCourante = useRef<AbortController | null>(null);
+
+  const lancerLecture = useCallback(() => {
+    lectureCourante.current?.abort();
+    const controleur = new AbortController();
+    lectureCourante.current = controleur;
+    const numero = ++derniereLecture.current;
+
+    listerMesAnnonces(controleur.signal).then(
+      (liste) => {
+        if (numero !== derniereLecture.current || controleur.signal.aborted) return;
+        setAnnonces(liste);
+        setErreurListe(null);
+        setChargement(false);
+      },
+      (erreur: unknown) => {
+        if (numero !== derniereLecture.current || controleur.signal.aborted) return;
+        setErreurListe(erreur);
+        setChargement(false);
+      },
+    );
+  }, []);
+
+  /** Relecture demandee (bouton, apres une action) : l'etat de chargement est affiche. */
+  const actualiser = useCallback(() => {
+    setChargement(true);
+    lancerLecture();
+  }, [lancerLecture]);
+
+  // Premier chargement : l'etat initial est deja "chargement".
+  useEffect(() => {
+    lancerLecture();
+    return () => lectureCourante.current?.abort();
+  }, [lancerLecture]);
+
+  function verrouiller(id: number): boolean {
+    if (actionsEnCours.current.has(id)) return false;
+    actionsEnCours.current.add(id);
+    setEnCours(new Set(actionsEnCours.current));
+    return true;
+  }
+
+  function deverrouiller(id: number) {
+    actionsEnCours.current.delete(id);
+    setEnCours(new Set(actionsEnCours.current));
+  }
+
+  function ouvrirEdition(annonce: Annonce) {
+    setASupprimer(null);
+    setRetour(null);
+    setEdition({
+      id: annonce.id,
+      statutInitial: annonce.statut,
+      saisie: { titre: annonce.titre, description: annonce.description, prix: prixEnSaisie(annonce.prix) },
+      touches: {},
+    });
+  }
+
+  async function enregistrer(evenement: FormEvent<HTMLFormElement>) {
+    evenement.preventDefault();
+    if (!edition) return;
+    const { annonce } = validerSaisie(edition.saisie);
+    if (!annonce) {
+      setEdition({ ...edition, touches: { titre: true, description: true, prix: true } });
+      return;
+    }
+    const id = edition.id;
+    if (!verrouiller(id)) return;
+    setRetour(null);
+    try {
+      const modifiee = await modifierAnnonce(id, annonce);
+      // Donnees locales remplacees uniquement par la reponse confirmee du serveur.
+      setAnnonces((liste) => liste?.map((a) => (a.id === modifiee.id ? modifiee : a)) ?? liste);
+      setEdition(null);
+      setRetour({
+        type: "succes",
+        texte: `« ${modifiee.titre} » est modifiée. Elle est en attente de validation par un administrateur et n'apparaît pas dans le catalogue d'ici là.`,
+      });
+      actualiser();
+    } catch (erreur) {
+      // Le formulaire et sa saisie restent ouverts.
+      setRetour(retourErreur(erreur, "modification"));
+    } finally {
+      deverrouiller(id);
+    }
+  }
+
+  async function confirmerSuppression(annonce: Annonce) {
+    if (!verrouiller(annonce.id)) return;
+    setRetour(null);
+    try {
+      await supprimerAnnonce(annonce.id);
+      // Retrait uniquement apres le 204 confirme.
+      setAnnonces((liste) => liste?.filter((a) => a.id !== annonce.id) ?? liste);
+      setASupprimer(null);
+      setRetour({ type: "succes", texte: `« ${annonce.titre} » est supprimée définitivement.` });
+      actualiser();
+    } catch (erreur) {
+      setRetour(retourErreur(erreur, "suppression"));
+    } finally {
+      deverrouiller(annonce.id);
+    }
+  }
+
+  const compte = (statut: string) => annonces?.filter((a) => a.statut === statut).length ?? 0;
+  const chiffre = (valeur: number) => (annonces ? String(valeur) : "—");
+
+  return (
+    <>
+      <div className="grid-stats">
+        <Stat libelle="Mes annonces" valeur={chiffre(annonces?.length ?? 0)} testId="total" />
+        <Stat libelle="En attente" valeur={chiffre(compte("EN_ATTENTE"))} testId="en-attente" />
+        <Stat libelle="Publiées" valeur={chiffre(compte("PUBLIEE"))} classe="bg-noir" testId="publiees" />
+        <Stat libelle="Refusées" valeur={chiffre(compte("REFUSEE"))} classe="bg-rose" testId="refusees" />
+      </div>
+
+      <section className="box" aria-labelledby="mes-annonces" aria-busy={chargement}>
+        <div className="row between" style={{ padding: "14px 18px", borderBottom: "var(--bord)" }}>
+          <h2 id="mes-annonces" className="disp titre-s">
+            Mes annonces
+          </h2>
+          <button type="button" className="btn btn-s btn-blanc" onClick={actualiser} disabled={chargement}>
+            {chargement ? "Actualisation…" : "Actualiser"}
+          </button>
+        </div>
+
+        {retour?.type === "succes" ? (
+          <p role="status" className="bg-noir mono-b" style={{ padding: "10px 18px" }}>
+            {retour.texte}
+          </p>
+        ) : null}
+        {retour?.type === "erreur" ? (
+          <div role="alert" className="bg-rose" style={{ padding: "12px 18px", borderBottom: "var(--bord)" }}>
+            <p style={{ fontWeight: 700 }}>{retour.texte}</p>
+            <div className="row" style={{ ...ecart(8), marginTop: 8 }}>
+              {retour.actualiser ? (
+                <button type="button" className="btn btn-s" onClick={actualiser} disabled={chargement}>
+                  Actualiser mes annonces
+                </button>
+              ) : null}
+              {retour.reconnexion ? (
+                <button
+                  type="button"
+                  className="btn btn-s btn-blanc"
+                  onClick={() => {
+                    void keycloak.login({ redirectUri: `${window.location.origin}${window.location.pathname}${lien("espace")}` });
+                  }}
+                >
+                  Se reconnecter
+                </button>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+
+        {erreurListe !== null ? (
+          <div role="alert" className="pad-s stack" style={{ borderBottom: "var(--bord)", ...ecart(10) }}>
+            <p style={{ fontWeight: 700 }}>
+              {annonces ? "Actualisation impossible : la liste affichée n'est peut-être plus à jour." : "Tes annonces sont indisponibles."}
+            </p>
+            <p>{messageListe(erreurListe)}</p>
+            <div>
+              <button type="button" className="btn btn-s" onClick={actualiser} disabled={chargement}>
+                Réessayer
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        {annonces === null && chargement ? (
+          <p role="status" className="mono-b" style={{ padding: 18 }}>
+            Chargement de tes annonces…
+          </p>
+        ) : null}
+
+        {annonces !== null && annonces.length === 0 ? (
+          <div className="pad-s stack" style={ecart(12)}>
+            <p className="disp" style={{ fontSize: 28 }}>
+              Aucune annonce pour le moment
+            </p>
+            <p>Mets un objet en vente : il apparaîtra ici, puis dans le catalogue après validation.</p>
+            <div>
+              <a href={lien("vendre")} className="btn btn-rose">
+                Mettre en vente
+              </a>
+            </div>
+          </div>
+        ) : null}
+
+        {annonces !== null && annonces.length > 0 ? (
+          <ul style={{ listStyle: "none", margin: 0, padding: "0 18px" }}>
+            {annonces.map((a) => {
+              const occupee = enCours.has(a.id);
+              const statut = STATUTS[a.statut] ?? { libelle: a.statut, classe: "tag tag-blanc" };
+              return (
+                <li key={a.id} aria-busy={occupee} style={{ padding: "16px 0", borderBottom: "var(--bord)" }}>
+                  {edition?.id === a.id ? (
+                    <FormulaireEdition
+                      edition={edition}
+                      envoi={occupee}
+                      onChange={setEdition}
+                      onSubmit={(e) => void enregistrer(e)}
+                      onAnnuler={() => setEdition(null)}
+                    />
+                  ) : (
+                    <article aria-labelledby={`annonce-${a.id}`} className="row" style={{ ...ecart(14), alignItems: "flex-start" }}>
+                      <div className="stack" style={{ flex: "1 1 260px", minWidth: 0, ...ecart(6) }}>
+                        <div className="row" style={ecart(8)}>
+                          <strong id={`annonce-${a.id}`} style={{ overflowWrap: "anywhere" }}>
+                            {a.titre}
+                          </strong>
+                          <span className={statut.classe}>{statut.libelle}</span>
+                        </div>
+                        <p className="mono-b petit">Annonce n° {a.id}</p>
+                        <p style={{ overflowWrap: "anywhere", whiteSpace: "pre-line" }}>{a.description}</p>
+                      </div>
+                      <div className="stack" style={{ alignItems: "flex-end", ...ecart(8) }}>
+                        <span className="disp" style={{ fontSize: 30 }}>
+                          {formaterPrix(a.prix)}
+                        </span>
+                        {aSupprimer === a.id ? (
+                          <div role="group" aria-labelledby={`confirmer-${a.id}`} className="box bg-rose" style={{ padding: "10px 12px", maxWidth: 320 }}>
+                            <p id={`confirmer-${a.id}`} style={{ fontWeight: 700 }}>
+                              Supprimer définitivement « {a.titre} » ? Cette action est irréversible.
+                            </p>
+                            <div className="row" style={{ ...ecart(6), marginTop: 8 }}>
+                              <button type="button" className="btn btn-s" disabled={occupee} onClick={() => void confirmerSuppression(a)}>
+                                {occupee ? "Suppression…" : "Confirmer la suppression"}
+                              </button>
+                              <button type="button" className="btn btn-s btn-blanc" disabled={occupee} onClick={() => setASupprimer(null)}>
+                                Annuler
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="row" style={ecart(6)}>
+                            <button
+                              type="button"
+                              className="btn btn-s btn-blanc"
+                              disabled={occupee || edition !== null}
+                              onClick={() => ouvrirEdition(a)}
+                              aria-label={`Modifier ${a.titre}`}
+                            >
+                              Modifier
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-s btn-rose"
+                              disabled={occupee}
+                              onClick={() => {
+                                setRetour(null);
+                                setASupprimer(a.id);
+                              }}
+                              aria-label={`Supprimer ${a.titre}`}
+                            >
+                              Supprimer
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </article>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        ) : null}
+      </section>
+    </>
+  );
+}
+
+function FormulaireEdition({
+  edition,
+  envoi,
+  onChange,
+  onSubmit,
+  onAnnuler,
+}: {
+  edition: Edition;
+  envoi: boolean;
+  onChange: (edition: Edition) => void;
+  onSubmit: (evenement: FormEvent<HTMLFormElement>) => void;
+  onAnnuler: () => void;
+}) {
+  const { annonce, erreurs } = validerSaisie(edition.saisie);
+  const id = edition.id;
+  const modifier = (champ: ChampSaisie, valeur: string) => onChange({ ...edition, saisie: { ...edition.saisie, [champ]: valeur } });
+  const quitter = (champ: ChampSaisie) => onChange({ ...edition, touches: { ...edition.touches, [champ]: true } });
+  const erreurDe = (champ: ChampSaisie) => (edition.touches[champ] ? erreurs[champ] : undefined);
+
+  return (
+    <form noValidate onSubmit={onSubmit} aria-labelledby={`edition-${id}`} aria-busy={envoi} className="stack" style={ecart(12)}>
+      <h3 id={`edition-${id}`} className="disp" style={{ fontSize: 26 }}>
+        Modifier l'annonce n° {id}
+      </h3>
+      {edition.statutInitial === "PUBLIEE" ? (
+        <p className="mono-b petit">
+          Après modification, ton annonce repasse en attente de validation : elle quitte le catalogue jusqu'à sa nouvelle approbation.
+        </p>
+      ) : (
+        <p className="mono-b petit">Après modification, ton annonce repasse en attente de validation.</p>
+      )}
+      <div>
+        <label className="label" htmlFor={`titre-${id}`}>
+          Titre
+        </label>
+        <input
+          id={`titre-${id}`}
+          className="champ"
+          value={edition.saisie.titre}
+          onChange={(e) => modifier("titre", e.target.value)}
+          onBlur={() => quitter("titre")}
+          aria-invalid={erreurDe("titre") ? true : undefined}
+          aria-describedby={`aide-titre-${id} erreur-titre-${id}`}
+          disabled={envoi}
+          required
+        />
+        <p id={`aide-titre-${id}`} className="aide">
+          {edition.saisie.titre.trim().length} / {TITRE_MAX} caractères
+        </p>
+        <MessageChamp id={`erreur-titre-${id}`} message={erreurDe("titre")} />
+      </div>
+      <div>
+        <label className="label" htmlFor={`description-${id}`}>
+          Description
+        </label>
+        <textarea
+          id={`description-${id}`}
+          className="champ"
+          rows={4}
+          value={edition.saisie.description}
+          onChange={(e) => modifier("description", e.target.value)}
+          onBlur={() => quitter("description")}
+          aria-invalid={erreurDe("description") ? true : undefined}
+          aria-describedby={`aide-description-${id} erreur-description-${id}`}
+          disabled={envoi}
+          required
+        />
+        <p id={`aide-description-${id}`} className="aide">
+          {edition.saisie.description.trim().length} / {DESCRIPTION_MAX} caractères
+        </p>
+        <MessageChamp id={`erreur-description-${id}`} message={erreurDe("description")} />
+      </div>
+      <div>
+        <label className="label" htmlFor={`prix-${id}`}>
+          Prix (€)
+        </label>
+        <input
+          id={`prix-${id}`}
+          className="champ"
+          inputMode="decimal"
+          value={edition.saisie.prix}
+          onChange={(e) => modifier("prix", e.target.value)}
+          onBlur={() => quitter("prix")}
+          aria-invalid={erreurDe("prix") ? true : undefined}
+          aria-describedby={`erreur-prix-${id}`}
+          disabled={envoi}
+          required
+        />
+        <MessageChamp id={`erreur-prix-${id}`} message={erreurDe("prix")} />
+      </div>
+      <div className="row" style={ecart(8)}>
+        <button type="submit" className="btn btn-plein" disabled={!annonce || envoi}>
+          {envoi ? "Enregistrement…" : "Enregistrer"}
+        </button>
+        <button type="button" className="btn btn-blanc" onClick={onAnnuler} disabled={envoi}>
+          Annuler
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function MessageChamp({ id, message }: { id: string; message: string | undefined }) {
+  return (
+    <p id={id} className="mono-b petit" style={{ marginTop: 6 }}>
+      {message ? (
+        <span className="bg-noir" style={{ display: "inline-block", padding: "2px 8px" }}>
+          {message}
+        </span>
+      ) : null}
+    </p>
+  );
+}
+
+function Stat({ libelle, valeur, classe = "", testId }: { libelle: string; valeur: string; classe?: string; testId: string }) {
   return (
     <div className={`box pad-s ${classe}`}>
       <p className="mono-b petit">{libelle}</p>
-      <p className="disp" style={{ fontSize: "clamp(40px, 3.6vw, 56px)", overflowWrap: "anywhere" }}>
+      <p className="disp" style={{ fontSize: "clamp(40px, 3.6vw, 56px)", overflowWrap: "anywhere" }} data-testid={testId}>
         {valeur}
       </p>
-    </div>
-  );
-}
-
-function Notif({ tag, texte, quand, dernier = false }: { tag: ReactNode; texte: string; quand: string; dernier?: boolean }) {
-  return (
-    <li style={{ padding: "10px 0", borderBottom: dernier ? 0 : "2px solid var(--noir)" }}>
-      {tag}
-      <p style={{ marginTop: 6 }}>{texte}</p>
-      <p className="mono-b" style={{ fontSize: 11 }}>
-        {quand}
-      </p>
-    </li>
-  );
-}
-
-function LigneTransaction({ t, vente }: { t: Transaction; vente: boolean }) {
-  const classeTag = t.rose ? "tag tag-rose" : t.blanc ? "tag tag-blanc" : "tag";
-  const { net } = calculerCommission(t.montant);
-  return (
-    <div className="row" style={{ ...ecart(14), padding: "16px 0", borderBottom: "var(--bord)" }}>
-      <Photo style={{ width: 64, height: 64, flex: "none", border: "2px solid var(--noir)" }} />
-      <div style={{ flex: "1 1 220px", minWidth: 0 }}>
-        <div className="row" style={ecart(8)}>
-          <strong>{t.titre}</strong>
-          <span className={classeTag}>{t.statut}</span>
-        </div>
-        <p className="mono-b petit" style={{ marginTop: 2 }}>
-          {t.detail}
-        </p>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 4, marginTop: 8 }} aria-label={`Étape ${t.etape} sur 4`} role="img">
-          {[1, 2, 3, 4].map((n) => (
-            <span key={n} style={{ height: 8, border: "2px solid var(--noir)", background: t.etape >= n ? "var(--noir)" : "var(--blanc)" }} />
-          ))}
-        </div>
-      </div>
-      <div className="stack" style={{ alignItems: "flex-end", ...ecart(6) }}>
-        <span className="disp" style={{ fontSize: 28 }}>
-          {formaterPrix(t.montant)}
-        </span>
-        {vente ? (
-          <span className="mono-b" style={{ fontSize: 11 }}>
-            Net : {formaterPrix(net)} (−5 %)
-          </span>
-        ) : null}
-        <a href={lien("messagerie")} className="btn btn-s btn-blanc">
-          {t.action}
-        </a>
-      </div>
     </div>
   );
 }
