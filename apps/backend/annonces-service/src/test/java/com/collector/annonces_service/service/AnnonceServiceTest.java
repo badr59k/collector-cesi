@@ -192,6 +192,42 @@ class AnnonceServiceTest {
         verifyNoInteractions(annonceRepository);
     }
 
+    // --- Annonces du vendeur ---
+
+    @Test
+    void mesAnnoncesConvertiesEnDtoDansLOrdreDuRepository() {
+        Annonce refusee = annonce(9L, "Refusee", "10.00");
+        refusee.setStatut(Annonce.STATUT_REFUSEE);
+        refusee.setVendeurId("vendeur-sub");
+        Annonce enAttente = annonce(4L, "En attente", "20.00");
+        enAttente.setStatut(Annonce.STATUT_EN_ATTENTE);
+        enAttente.setVendeurId("vendeur-sub");
+        when(annonceRepository.findByVendeurIdOrderByIdDesc("vendeur-sub")).thenReturn(List.of(refusee, enAttente));
+
+        assertThat(annonceService.listerMesAnnonces("vendeur-sub")).containsExactly(
+                new AnnonceResponse(9L, "Refusee", "Description", new BigDecimal("10.00"), "REFUSEE"),
+                new AnnonceResponse(4L, "En attente", "Description", new BigDecimal("20.00"), "EN_ATTENTE"));
+        // Filtre fait en base : aucune lecture de tout le catalogue.
+        verify(annonceRepository, never()).findAll();
+    }
+
+    @Test
+    void mesAnnoncesVidesPourUnVendeurSansAnnonce() {
+        when(annonceRepository.findByVendeurIdOrderByIdDesc("vendeur-sub")).thenReturn(List.of());
+
+        assertThat(annonceService.listerMesAnnonces("vendeur-sub")).isEmpty();
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {"   "})
+    void mesAnnoncesRefuseesSansIdentifiantVendeur(String vendeurId) {
+        // Un null atteignant le repository deviendrait "vendeur_id IS NULL" (annonces historiques).
+        assertThatThrownBy(() -> annonceService.listerMesAnnonces(vendeurId))
+                .isInstanceOf(IllegalArgumentException.class);
+        verifyNoInteractions(annonceRepository);
+    }
+
     private static Annonce annonce(Long id, String titre, String prix) {
         return new Annonce(id, titre, "Description", new BigDecimal(prix), "PUBLIEE");
     }

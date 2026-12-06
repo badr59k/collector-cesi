@@ -49,6 +49,16 @@ public class AnnonceController {
     }
 
     /**
+     * Annonces du vendeur connecte, tous statuts confondus (role SELLER ou ADMIN, verifie dans
+     * SecurityConfig). Le vendeur est toujours le claim "sub" du JWT : aucun parametre d'URL,
+     * de requete ou de corps n'est lu. Route textuelle : jamais confondue avec /{id}.
+     */
+    @GetMapping(path = "/mes-annonces", produces = MediaType.APPLICATION_JSON_VALUE)
+    public List<AnnonceResponse> listerMesAnnonces(JwtAuthenticationToken authentification) {
+        return annonceService.listerMesAnnonces(vendeur(authentification));
+    }
+
+    /**
      * Creation d'une annonce par un vendeur (role SELLER ou ADMIN, verifie dans SecurityConfig).
      *
      * <p>Le vendeur est l'identifiant immuable du JWT valide (claim "sub"), jamais une valeur

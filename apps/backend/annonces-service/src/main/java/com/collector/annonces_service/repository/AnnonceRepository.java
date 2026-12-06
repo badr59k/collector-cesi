@@ -26,6 +26,16 @@ public interface AnnonceRepository extends JpaRepository<Annonce, Long> {
     Optional<Annonce> findByIdAndVendeurId(Long id, String vendeurId);
 
     /**
+     * Toutes les annonces d'un vendeur, quel que soit leur statut, les plus recentes d'abord
+     * (WHERE vendeur_id = ? ORDER BY id DESC).
+     *
+     * <p>Ne jamais appeler avec null : Spring Data traduirait la condition en
+     * "vendeur_id IS NULL" et renverrait les annonces historiques sans proprietaire.
+     * AnnonceService refuse un identifiant vide avant tout appel.
+     */
+    List<Annonce> findByVendeurIdOrderByIdDesc(String vendeurId);
+
+    /**
      * Decision de moderation atomique : un seul UPDATE conditionnel, sans lecture prealable.
      * La ligne n'est modifiee que si elle est encore dans le statut attendu et n'appartient pas
      * au moderateur (une annonce historique sans vendeur reste moderable).

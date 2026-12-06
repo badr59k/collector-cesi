@@ -245,3 +245,60 @@ export function approuverAnnonce(id: number, client: ClientApi = api): Promise<A
 export function refuserAnnonce(id: number, client: ClientApi = api): Promise<Annonce> {
   return deciderModeration(id, "refuser", client);
 }
+
+/* ---------- Espace vendeur (annonces du vendeur connecte) ---------- */
+
+/** Statuts qu'une annonce du vendeur peut avoir. */
+export const STATUTS_ANNONCE = ["EN_ATTENTE", "PUBLIEE", "REFUSEE"] as const;
+
+function estStatutConnu(statut: string): boolean {
+  return (STATUTS_ANNONCE as readonly string[]).includes(statut);
+}
+
+function verifierIdentifiant(id: number): void {
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    throw new ErreurApi("http", "Annonce introuvable.", 404);
+  }
+}
+
+/**
+ * Annonces du vendeur connecte, tous statuts, les plus recentes d'abord (jeton envoye).
+ * Le vendeur est designe par le jeton : aucun identifiant de vendeur n'est transmis.
+ */
+export async function listerMesAnnonces(signal?: AbortSignal, client: ClientApi = api): Promise<Annonce[]> {
+  const reponse = await client.requete<unknown>("/api/annonces/mes-annonces", { authentifie: true, signal });
+  if (!Array.isArray(reponse) || !reponse.every((a) => estAnnonce(a) && estStatutConnu(a.statut))) {
+    throw new ErreurApi("http", REPONSE_INATTENDUE);
+  }
+  return reponse;
+}
+
+/**
+ * Modifie titre, description et prix d'une annonce du vendeur. Le serveur la remet EN_ATTENTE :
+ * une annonce publiee quitte le catalogue jusqu'a sa nouvelle validation.
+ */
+export async function modifierAnnonce(id: number, annonce: NouvelleAnnonce, client: ClientApi = api): Promise<Annonce> {
+  verifierIdentifiant(id);
+  // Corps construit champ par champ : ni statut ni vendeur ne peuvent partir vers l'API.
+  const corps: NouvelleAnnonce = { titre: annonce.titre, description: annonce.description, prix: annonce.prix };
+  const reponse = await client.requete<unknown>(`/api/annonces/${id}`, { methode: "PUT", authentifie: true, corps });
+  if (!estAnnonce(reponse) || reponse.id !== id || reponse.statut !== STATUT_EN_ATTENTE) {
+    throw new ErreurApi(
+      "http",
+      "Le serveur a répondu de façon inattendue : la modification a peut-être été enregistrée. Actualise tes annonces avant de réessayer.",
+    );
+  }
+  return reponse;
+}
+
+/** Supprime definitivement une annonce du vendeur ; seul un 204 (sans corps) confirme la suppression. */
+export async function supprimerAnnonce(id: number, client: ClientApi = api): Promise<void> {
+  verifierIdentifiant(id);
+  const reponse = await client.requete<unknown>(`/api/annonces/${id}`, { methode: "DELETE", authentifie: true });
+  if (reponse !== undefined) {
+    throw new ErreurApi(
+      "http",
+      "Le serveur a répondu de façon inattendue : la suppression a peut-être été appliquée. Actualise tes annonces avant de réessayer.",
+    );
+  }
+}

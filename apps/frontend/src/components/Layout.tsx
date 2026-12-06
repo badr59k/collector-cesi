@@ -151,40 +151,24 @@ export function Photo({
   );
 }
 
-const ENTREES_ESPACE: Array<{
-  route?: Route;
-  libelle: string;
-  badge?: string;
-  rose?: boolean;
-}> = [
-  { route: "espace", libelle: "Tableau de bord" },
-  { libelle: "Mes achats" },
-  { libelle: "Mes ventes" },
-  { libelle: "Mes boutiques", badge: "2" },
-  { route: "messagerie", libelle: "Messages", badge: "2", rose: true },
-  { libelle: "Notifications", badge: "3", rose: true },
-  { libelle: "Avis" },
+/** Entrees de l'espace personnel ; seules les pages existantes sont des liens. */
+const ENTREES_ESPACE: Array<{ route: Route; libelle: string }> = [
+  { route: "espace", libelle: "Mes annonces" },
+  { route: "messagerie", libelle: "Messages" },
   { route: "preferences", libelle: "Intérêts & alertes" },
-  { libelle: "Mon compte" },
 ];
 
 export function NavEspace({ actif }: { actif: Route }) {
   return (
     <nav aria-label="Mon espace" className="snav nav">
       {ENTREES_ESPACE.map((e) => (
-        <a
-          key={e.libelle}
-          href={e.route ? lien(e.route) : "#/espace"}
-          aria-current={e.route === actif ? "page" : undefined}
-        >
+        <a key={e.libelle} href={lien(e.route)} aria-current={e.route === actif ? "page" : undefined}>
           {e.libelle}
-          {e.badge ? (
-            <span className={e.rose ? "tag tag-rose" : "tag tag-blanc"}>
-              {e.badge}
-            </span>
-          ) : null}
         </a>
       ))}
+      <p className="mono-b petit" style={{ padding: "10px", borderBottom: "var(--bord)" }}>
+        Achats, ventes, boutiques, notifications et avis : bientôt disponibles.
+      </p>
     </nav>
   );
 }

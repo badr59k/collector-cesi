@@ -51,6 +51,9 @@ public class SecurityConfig {
     /** Une annonce precise : identifiant numerique uniquement, meme motif que AnnonceController. */
     static final String ANNONCE_PAR_ID = "/api/annonces/{id:[0-9]{1,18}}";
 
+    /** Annonces du vendeur connecte ; meme chemin que AnnonceController#listerMesAnnonces. */
+    static final String MES_ANNONCES = "/api/annonces/mes-annonces";
+
     /** Decisions de moderation sur une annonce precise ; aucune autre action n'est ouverte. */
     static final String[] MODERATION_ANNONCE = {
         "/api/admin/annonces/{id:[0-9]{1,18}}/approuver",
@@ -137,6 +140,9 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.GET, SONDES_SANTE).permitAll()
                 // Creation d'annonce : vendeurs et administrateurs uniquement (401 sinon 403).
                 .requestMatchers(HttpMethod.POST, "/api/annonces")
+                    .hasAnyRole(RoleCollector.SELLER.name(), RoleCollector.ADMIN.name())
+                // Annonces du vendeur connecte (tous statuts) : memes roles que la creation.
+                .requestMatchers(HttpMethod.GET, MES_ANNONCES)
                     .hasAnyRole(RoleCollector.SELLER.name(), RoleCollector.ADMIN.name())
                 // Modification et suppression : memes roles ; la propriete de l'annonce est
                 // ensuite verifiee par le service (claim "sub"). PATCH reste ferme.

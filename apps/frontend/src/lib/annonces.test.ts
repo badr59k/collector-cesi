@@ -8,8 +8,11 @@ import {
   lirePrix,
   listerAnnonces,
   listerAnnoncesEnAttente,
+  listerMesAnnonces,
   messageErreur,
+  modifierAnnonce,
   refuserAnnonce,
+  supprimerAnnonce,
   trierAnnonces,
   validerSaisie,
   type Annonce,
@@ -329,6 +332,111 @@ describe("Modération", () => {
     const erreur = await refuserAnnonce(0, api).catch((e: unknown) => e);
 
     expect(estIntrouvable(erreur)).toBe(true);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe("Espace vendeur", () => {
+  const SAISIE = { titre: "Game Boy DMG-01 boîte", description: "Console complète", prix: 175.5 };
+
+  it("lit mes annonces avec le jeton, tous statuts", async () => {
+    const annonces = [
+      { ...GAME_BOY, id: 9, statut: "REFUSEE" },
+      { ...GAME_BOY, id: 8, statut: "PUBLIEE" },
+      { ...GAME_BOY, id: 7, statut: "EN_ATTENTE" },
+    ];
+    const { fetch, api } = client(reponseJson(annonces));
+
+    await expect(listerMesAnnonces(undefined, api)).resolves.toEqual(annonces);
+
+    const [url, init] = fetch.mock.calls[0];
+    expect(url).toBe("http://api.test/api/annonces/mes-annonces");
+    expect(init?.method).toBe("GET");
+    expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer jeton-secret");
+  });
+
+  it.each([
+    ["un objet", { annonces: [] }],
+    ["un statut inconnu", [{ ...GAME_BOY, statut: "ARCHIVEE" }]],
+    ["une annonce incomplète", [{ id: 3, titre: "x", statut: "PUBLIEE" }]],
+  ])("refuse une liste inattendue : %s", async (_cas, corps) => {
+    const { api } = client(reponseJson(corps));
+    await expect(listerMesAnnonces(undefined, api)).rejects.toThrow("Réponse inattendue du serveur Collector.");
+  });
+
+  it("n'interroge pas l'API sans session", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>();
+    const api = creerClientApi({ urlBase: "http://api.test", session: { updateToken: vi.fn() }, fetch });
+
+    const erreur = await listerMesAnnonces(undefined, api).catch((e: unknown) => e);
+
+    expect((erreur as ErreurApi).type).toBe("non-authentifie");
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("modifie par PUT authentifié avec uniquement titre, description et prix", async () => {
+    const reponse = { id: 3, ...SAISIE, statut: "EN_ATTENTE" };
+    const { fetch, api } = client(reponseJson(reponse));
+    const avecIntrus = { ...SAISIE, statut: "PUBLIEE", vendeurId: "pirate", id: 99 };
+
+    await expect(modifierAnnonce(3, avecIntrus, api)).resolves.toEqual(reponse);
+
+    const [url, init] = fetch.mock.calls[0];
+    expect(url).toBe("http://api.test/api/annonces/3");
+    expect(init?.method).toBe("PUT");
+    expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer jeton-secret");
+    const corps = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    expect(corps).toEqual(SAISIE);
+    expect(Object.keys(corps).sort()).toEqual(["description", "prix", "titre"]);
+  });
+
+  it.each([
+    ["un statut PUBLIEE", { id: 3, ...SAISIE, statut: "PUBLIEE" }],
+    ["une autre annonce", { id: 4, ...SAISIE, statut: "EN_ATTENTE" }],
+    ["un corps illisible", { ok: true }],
+  ])("signale une modification à la réponse inattendue : %s", async (_cas, corps) => {
+    const { api } = client(reponseJson(corps));
+    await expect(modifierAnnonce(3, SAISIE, api)).rejects.toThrow(/la modification a peut-être été enregistrée/);
+  });
+
+  it.each([400, 404, 500])("transmet le statut %s d'une modification", async (statut) => {
+    const { api } = client(reponseJson({ title: "Erreur" }, statut));
+
+    const erreur = (await modifierAnnonce(3, SAISIE, api).catch((e: unknown) => e)) as ErreurApi;
+
+    expect(erreur.statut).toBe(statut);
+  });
+
+  it("supprime par DELETE authentifié, confirmé par un 204", async () => {
+    const { fetch, api } = client(new Response(null, { status: 204 }));
+
+    await expect(supprimerAnnonce(3, api)).resolves.toBeUndefined();
+
+    const [url, init] = fetch.mock.calls[0];
+    expect(url).toBe("http://api.test/api/annonces/3");
+    expect(init?.method).toBe("DELETE");
+    expect(init?.body).toBeUndefined();
+    expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer jeton-secret");
+  });
+
+  it("ne confirme pas une suppression sans 204", async () => {
+    const { api } = client(reponseJson({ supprime: true }));
+    await expect(supprimerAnnonce(3, api)).rejects.toThrow(/la suppression a peut-être été appliquée/);
+  });
+
+  it("transmet un 404 de suppression", async () => {
+    const { api } = client(reponseJson({ title: "Annonce introuvable" }, 404));
+
+    const erreur = await supprimerAnnonce(3, api).catch((e: unknown) => e);
+
+    expect(estIntrouvable(erreur)).toBe(true);
+  });
+
+  it("refuse un identifiant invalide sans appeler l'API", async () => {
+    const { fetch, api } = client(reponseJson(GAME_BOY));
+
+    expect(estIntrouvable(await modifierAnnonce(0, SAISIE, api).catch((e: unknown) => e))).toBe(true);
+    expect(estIntrouvable(await supprimerAnnonce(-1, api).catch((e: unknown) => e))).toBe(true);
     expect(fetch).not.toHaveBeenCalled();
   });
 });
