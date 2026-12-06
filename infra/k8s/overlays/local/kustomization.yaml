@@ -5,6 +5,10 @@ resources:
 - ../../base
 - ../../policies
 
+# Adresse JWKS de Keycloak joignable depuis les Pods (Docker Desktop).
+patches:
+- path: annonces-service-keycloak.yaml
+
 # Utilise 2 instances du backend en local.
 replicas:
 - count: 2
