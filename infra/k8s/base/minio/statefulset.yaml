@@ -1,0 +1,140 @@
+# Stockage objet compatible S3 pour les futures photos des annonces.
+# Une seule instance en local, donnees sur un volume persistant (PVC).
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: minio
+  namespace: collector
+  labels:
+    app: minio
+  annotations:
+    # Applique apres les ressources de la vague 0, dont le SealedSecret minio-credentials.
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  serviceName: minio
+  replicas: 1
+  selector:
+    matchLabels:
+      app: minio
+  template:
+    metadata:
+      labels:
+        app: minio
+    spec:
+      # MinIO n'a pas besoin d'acceder a l'API Kubernetes.
+      automountServiceAccountToken: false
+
+      # Utilisateur non root de l'image Chainguard (UID/GID 65532).
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        # Rend le volume de donnees accessible en ecriture a cet utilisateur.
+        fsGroup: 65532
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+
+      containers:
+        - name: minio
+          # Version figee par digest dans l'overlay (images: de kustomization.yaml).
+          image: cgr.dev/chainguard/minio
+          imagePullPolicy: IfNotPresent
+          # Le point d'entree de l'image est le binaire minio.
+          args:
+            - server
+            - /data
+            - --address
+            - ":9000"
+            # Certificats TLS eventuels hors du systeme de fichiers en lecture seule.
+            - --certs-dir
+            - /tmp/certs
+
+          env:
+            # Identifiants administrateur : uniquement depuis le Secret scelle.
+            - name: MINIO_ROOT_USER
+              valueFrom:
+                secretKeyRef:
+                  name: minio-credentials
+                  key: MINIO_ROOT_USER
+            - name: MINIO_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: minio-credentials
+                  key: MINIO_ROOT_PASSWORD
+            # Pas de console web : l'administration passe par mc et un port-forward.
+            - name: MINIO_BROWSER
+              value: "off"
+            # Repertoire personnel inscriptible (systeme de fichiers racine en lecture seule).
+            - name: HOME
+              value: /tmp
+
+          ports:
+            - name: s3
+              containerPort: 9000
+
+          # Laisse le temps a MinIO de demarrer et d'initialiser le volume.
+          startupProbe:
+            httpGet:
+              path: /minio/health/live
+              port: s3
+            periodSeconds: 5
+            failureThreshold: 24
+
+          # Redemarre le conteneur si le processus ne repond plus.
+          livenessProbe:
+            httpGet:
+              path: /minio/health/live
+              port: s3
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+
+          # N'envoie du trafic que lorsque MinIO peut servir les requetes.
+          readinessProbe:
+            httpGet:
+              path: /minio/health/ready
+              port: s3
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+
+          # Limite les privileges du conteneur.
+          securityContext:
+            allowPrivilegeEscalation: false
+            privileged: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+
+          volumeMounts:
+            - name: minio-data
+              mountPath: /data
+            - name: minio-tmp
+              mountPath: /tmp
+
+      # Espace temporaire en ecriture (jamais les donnees des photos).
+      volumes:
+        - name: minio-tmp
+          emptyDir:
+            sizeLimit: 50Mi
+
+  # Donnees des objets conservees entre les redemarrages et les redeploiements.
+  volumeClaimTemplates:
+    - metadata:
+        name: minio-data
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 5Gi

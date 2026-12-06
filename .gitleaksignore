@@ -1,0 +1,6 @@
+# Faux positif : valeur chiffree par Kubernetes Sealed Secrets.
+# Exception limitee a cette detection et a ce commit.
+5d88a2afab6541093ebd568a758f3e1715ad4b95:infra/k8s/base/minio/sealed-secret.yaml:generic-api-key:9
+
+# Faux positif historique : URL JDBC Keycloak, sans mot de passe.
+9d0ad245d1706f019dd64fc5d7509b67068fdf5c:infra/keycloak/compose.yml:generic-api-key:29

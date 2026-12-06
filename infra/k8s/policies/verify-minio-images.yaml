@@ -1,0 +1,55 @@
+apiVersion: policies.kyverno.io/v1
+kind: NamespacedImageValidatingPolicy
+
+metadata:
+  name: verify-minio-images
+  namespace: collector
+
+spec:
+  # Laisse plus de temps a la verification des signatures.
+  webhookConfiguration:
+    timeoutSeconds: 30
+  # Refuse la creation d'un Pod dont l'image n'est pas signee par Chainguard.
+  validationActions:
+    - Deny
+
+  # Verifie les images lors de la creation des pods.
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+
+  # Images MinIO (serveur et client mc) fournies par Chainguard.
+  matchImageReferences:
+    - glob: "cgr.dev/chainguard/minio*"
+
+  # Signature keyless publiee par le workflow de publication des images Chainguard.
+  attestors:
+    - name: cosign
+      cosign:
+        keyless:
+          identities:
+            - subject: "https://github.com/chainguard-images/images/.github/workflows/release.yaml@refs/heads/main"
+              issuer: "https://token.actions.githubusercontent.com"
+
+  # Verifie chaque image MinIO des conteneurs, initContainers et ephemeralContainers.
+  #
+  # - Les trois listes images.containers, images.initContainers et images.ephemeralContainers
+  #   sont toujours definies pour un Pod (liste vide si absente) depuis Kyverno 1.15.
+  # - Kyverno 1.17 ne filtre pas ces listes par matchImageReferences, et verifyImageSignatures
+  #   renvoie 0 pour une image hors glob : seules les images MinIO sont donc verifiees ici, les
+  #   autres restent soumises a leurs propres politiques. Le prefixe reprend le glob ci-dessus.
+  validations:
+    - expression: >-
+        images.containers.all(image,
+          !image.startsWith("cgr.dev/chainguard/minio") ||
+          verifyImageSignatures(image, [attestors.cosign]) > 0) &&
+        images.initContainers.all(image,
+          !image.startsWith("cgr.dev/chainguard/minio") ||
+          verifyImageSignatures(image, [attestors.cosign]) > 0) &&
+        images.ephemeralContainers.all(image,
+          !image.startsWith("cgr.dev/chainguard/minio") ||
+          verifyImageSignatures(image, [attestors.cosign]) > 0)
+      message: "Image MinIO non signee par Chainguard"

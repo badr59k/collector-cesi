@@ -12,6 +12,7 @@ Collector est une marketplace d'objets de collection. Le projet est actuellement
 | Nginx non privilégié | Distribution des fichiers statiques | Déployé |
 | `annonces-service` (Spring Boot) | API initiale des annonces | Déployé ; fonctionnalités à enrichir |
 | PostgreSQL | Persistance des données backend | Déployé |
+| MinIO | Stockage objet S3 des futures photos | Ajouté ; bucket privé, pas encore utilisé par le backend |
 | GitHub Actions | Pipelines DevSecOps séparés | Opérationnel |
 | GHCR et Cosign | Publication et signature des images | Opérationnel |
 | Kyverno | Contrôle d'admission des images signées | Configuré |
@@ -50,4 +51,5 @@ Les ressources applicatives sont dans `infra/k8s/base/`, les politiques d'admiss
 ## Pour aller plus loin
 
 - [Déploiement GitOps](deploiement.md)
+- [MinIO, stockage des photos](minio.md)
 - [Catalogue des outils](../outils/README.md)

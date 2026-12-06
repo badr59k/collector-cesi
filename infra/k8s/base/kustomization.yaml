@@ -10,3 +10,10 @@ resources:
   - postgres/service.yaml
   - postgres/statefulset.yaml
   - postgres/sealed-secret.yaml
+  # Stockage objet des futures photos (le Secret scelle minio-credentials est a ajouter,
+  # voir docs/architecture/minio.md).
+  - minio/service.yaml
+  - minio/statefulset.yaml
+  - minio/networkpolicy.yaml
+  - minio/job-bucket.yaml
+  - minio/sealed-secret.yaml

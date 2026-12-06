@@ -1,0 +1,18 @@
+# Service interne de MinIO : API S3 uniquement, jamais exposee hors du cluster.
+# Le backend y accedera par minio.collector.svc.cluster.local:9000.
+apiVersion: v1
+kind: Service
+metadata:
+  name: minio
+  namespace: collector
+  labels:
+    app: minio
+spec:
+  # Service headless, comme PostgreSQL : nom DNS stable pour le StatefulSet.
+  clusterIP: None
+  selector:
+    app: minio
+  ports:
+    - name: s3
+      port: 9000
+      targetPort: s3

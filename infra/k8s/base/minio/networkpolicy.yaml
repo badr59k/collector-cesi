@@ -1,0 +1,25 @@
+# Seuls le backend et le Job d'initialisation peuvent joindre l'API S3 de MinIO.
+# Le frontend et tout autre Pod sont refuses. L'application effective depend du
+# plugin reseau (CNI) du cluster : voir docs/architecture/minio.md.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: minio-acces-restreint
+  namespace: collector
+spec:
+  podSelector:
+    matchLabels:
+      app: minio
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: annonces-service
+        - podSelector:
+            matchLabels:
+              app: minio-bucket-photos
+      ports:
+        - protocol: TCP
+          port: 9000
