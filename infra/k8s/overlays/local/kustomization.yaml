@@ -13,7 +13,7 @@ replicas:
 # Images Docker signees et deployees par digest SHA-256.
 
 images:
-- digest: sha256:ffdb2a81769bfd0b576724a567d23c9d1dbf034dca5f2962f16bbc1c1c2967c8
+- digest: sha256:e59061fab63d509c7e959b97e76ba80951bbd5dd0cd12c0ebebd00550ec6d5c1
   name: ghcr.io/badr59k/collector-annonces
   newName: ghcr.io/badr59k/collector-annonces
 - digest: sha256:fd39bf5de5da992313478af05c9c8ec58f4c7479f5fe14973367fb0e5bd17112
