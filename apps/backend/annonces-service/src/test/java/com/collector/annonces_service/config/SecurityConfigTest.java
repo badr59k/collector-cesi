@@ -7,6 +7,14 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.mock.web.MockHttpSession;
+import org.springframework.security.authentication.TestingAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextImpl;
+import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.authentication.rememberme.RememberMeAuthenticationFilter;
+import org.springframework.security.web.authentication.www.BasicAuthenticationFilter;
+import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.test.web.servlet.MockMvc;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -92,5 +100,29 @@ class SecurityConfigTest {
                 .andReturn();
 
         assertThat(resultat.getRequest().getSession(false)).isNull();
+    }
+
+    // --- Invariants qui justifient la desactivation de CSRF (voir SecurityConfig) ---
+
+    @Test
+    void sessionHttpIgnoreePourLAuthentification() throws Exception {
+        // Simule une requete forgee par un site tiers : le navigateur joint le cookie de
+        // session de la victime, mais aucun en-tete Authorization. Si la session etait lue,
+        // la requete serait authentifiee (403 sur cette route non declaree) ; elle doit
+        // rester anonyme (401).
+        MockHttpSession sessionVictime = new MockHttpSession();
+        sessionVictime.setAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY,
+                new SecurityContextImpl(new TestingAuthenticationToken("victime", null, "ROLE_USER")));
+
+        mockMvc.perform(get("/api/annonces/2").session(sessionVictime))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void aucunMecanismeDAuthentificationParCookieOuBasic(@Autowired SecurityFilterChain chaine) {
+        assertThat(chaine.getFilters())
+                .noneMatch(BasicAuthenticationFilter.class::isInstance)
+                .noneMatch(UsernamePasswordAuthenticationFilter.class::isInstance)
+                .noneMatch(RememberMeAuthenticationFilter.class::isInstance);
     }
 }

@@ -49,11 +49,14 @@ public class SecurityConfig {
             .oauth2ResourceServer(oauth2 -> oauth2.jwt(Customizer.withDefaults()))
             // API stateless : aucune session HTTP, chaque requete porte son jeton.
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-            // CSRF desactive car cette API ne s'authentifie ni par cookie ni par session :
-            // le jeton est envoye dans l'en-tete Authorization, que le navigateur n'ajoute
-            // jamais de lui-meme a une requete forgee par un site tiers. Une attaque CSRF
-            // n'a donc rien a exploiter. A reactiver si une authentification par cookie
-            // (session, BFF) est introduite un jour.
+            // CSRF desactive : alerte CodeQL java/spring-disabled-csrf-protection traitee comme
+            // faux positif. Une attaque CSRF exige un identifiant que le navigateur envoie seul
+            // (cookie de session, authentification Basic). Cette API n'en accepte aucun :
+            //  - seul le JWT de l'en-tete Authorization authentifie une requete ;
+            //  - STATELESS : le contexte de securite n'est jamais lu depuis une session ;
+            //  - ni formLogin, ni httpBasic, ni rememberMe ne sont configures.
+            // Ces invariants sont verifies par SecurityConfigTest. Si une authentification
+            // par cookie est ajoutee un jour (session, BFF), CSRF DOIT etre reactive.
             .csrf(AbstractHttpConfigurer::disable)
             // Pas de session, donc pas de deconnexion cote serveur : elle se fait dans Keycloak.
             .logout(AbstractHttpConfigurer::disable);
