@@ -1,12 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
 import { creerClientApi, ErreurApi, type SessionKeycloak } from "./api";
 import {
+  approuverAnnonce,
   creerAnnonce,
   estIntrouvable,
   lireAnnonce,
   lirePrix,
   listerAnnonces,
+  listerAnnoncesEnAttente,
   messageErreur,
+  refuserAnnonce,
   trierAnnonces,
   validerSaisie,
   type Annonce,
@@ -244,5 +247,88 @@ describe("creerAnnonce", () => {
   it.each(["PUBLIEE", "REFUSEE", "en_attente", ""])("traite le statut inattendu « %s » comme une anomalie", async (statut) => {
     const { api } = client(reponseJson({ ...CREEE, statut }, 201));
     await expect(creerAnnonce(NOUVELLE, api)).rejects.toThrow(/a peut-être été créée/);
+  });
+});
+
+describe("Modération", () => {
+  const EN_ATTENTE: Annonce = { ...GAME_BOY, statut: "EN_ATTENTE" };
+
+  it("lit la file EN_ATTENTE avec le jeton", async () => {
+    const { fetch, session, api } = client(reponseJson([EN_ATTENTE]));
+
+    await expect(listerAnnoncesEnAttente(undefined, api)).resolves.toEqual([EN_ATTENTE]);
+
+    const [url, init] = fetch.mock.calls[0];
+    expect(url).toBe("http://api.test/api/admin/annonces/en-attente");
+    expect(init?.method).toBe("GET");
+    expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer jeton-secret");
+    expect(session.updateToken).toHaveBeenCalled();
+  });
+
+  it.each([
+    ["un objet", { annonces: [] }],
+    ["une annonce publiée", [GAME_BOY]],
+    ["une annonce incomplète", [{ id: 3, titre: "x", statut: "EN_ATTENTE" }]],
+  ])("refuse une file inattendue : %s", async (_cas, corps) => {
+    const { api } = client(reponseJson(corps));
+    await expect(listerAnnoncesEnAttente(undefined, api)).rejects.toThrow("Réponse inattendue du serveur Collector.");
+  });
+
+  it("n'appelle pas la file sans session", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>();
+    const api = creerClientApi({ urlBase: "http://api.test", session: { updateToken: vi.fn() }, fetch });
+
+    const erreur = await listerAnnoncesEnAttente(undefined, api).catch((e: unknown) => e);
+
+    expect((erreur as ErreurApi).type).toBe("non-authentifie");
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["approuver", approuverAnnonce, "PUBLIEE"],
+    ["refuser", refuserAnnonce, "REFUSEE"],
+  ] as const)("%s : POST authentifié sans corps", async (decision, fonction, statut) => {
+    const { fetch, api } = client(reponseJson({ ...GAME_BOY, statut }));
+
+    await expect(fonction(3, api)).resolves.toEqual({ ...GAME_BOY, statut });
+
+    const [url, init] = fetch.mock.calls[0];
+    expect(url).toBe(`http://api.test/api/admin/annonces/3/${decision}`);
+    expect(init?.method).toBe("POST");
+    expect(init?.body).toBeUndefined();
+    expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer jeton-secret");
+  });
+
+  it.each([
+    ["approbation avec un statut REFUSEE", approuverAnnonce, { ...GAME_BOY, statut: "REFUSEE" }],
+    ["refus avec un statut PUBLIEE", refuserAnnonce, { ...GAME_BOY, statut: "PUBLIEE" }],
+    ["une autre annonce", approuverAnnonce, { ...GAME_BOY, id: 4, statut: "PUBLIEE" }],
+    ["un corps illisible", approuverAnnonce, { ok: true }],
+  ] as const)("signale une réponse inattendue : %s", async (_cas, fonction, corps) => {
+    const { api } = client(reponseJson(corps));
+    await expect(fonction(3, api)).rejects.toThrow(/la décision a peut-être été enregistrée/);
+  });
+
+  it.each([
+    [409, "http"],
+    [404, "http"],
+    [403, "interdit"],
+    [401, "non-authentifie"],
+  ])("transmet le statut %s", async (statut, type) => {
+    const { api } = client(reponseJson({ title: "Erreur" }, statut));
+
+    const erreur = (await approuverAnnonce(3, api).catch((e: unknown) => e)) as ErreurApi;
+
+    expect(erreur.type).toBe(type);
+    expect(erreur.statut).toBe(statut);
+  });
+
+  it("refuse un identifiant invalide sans appeler l'API", async () => {
+    const { fetch, api } = client(reponseJson(GAME_BOY));
+
+    const erreur = await refuserAnnonce(0, api).catch((e: unknown) => e);
+
+    expect(estIntrouvable(erreur)).toBe(true);
+    expect(fetch).not.toHaveBeenCalled();
   });
 });

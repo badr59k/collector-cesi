@@ -1,55 +1,165 @@
-import { useState } from "react";
-import { Photo } from "../components/Layout";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { ErreurApi } from "../lib/api";
+import {
+  approuverAnnonce,
+  listerAnnoncesEnAttente,
+  messageErreur,
+  refuserAnnonce,
+  type Annonce,
+  type DecisionModeration,
+} from "../lib/annonces";
+import { keycloak } from "../lib/keycloak";
+import { formaterPrix } from "../lib/regles";
 import { lien } from "../lib/router";
 import { ecart } from "../lib/style";
 
-type Signalement = {
-  id: number;
-  titre: string;
-  reference: string;
-  vendeur: string;
-  infoVendeur: string;
-  motif: string;
-  classeMotif: string;
-  detail: string;
-  risque: number;
-  prix: string;
+/** Message affiche apres une decision : texte fixe, jamais de jeton ni de detail technique. */
+type Retour =
+  | { type: "succes"; texte: string }
+  | { type: "erreur"; texte: string; actualiser: boolean; reconnexion: boolean };
+
+const DECISIONS: Record<DecisionModeration, (id: number) => Promise<Annonce>> = {
+  approuver: (id) => approuverAnnonce(id),
+  refuser: (id) => refuserAnnonce(id),
 };
 
-const FILE: Signalement[] = [
-  { id: 1, titre: "Air Jordan 1 « Chicago » 1985", reference: "CL-2026-0048311", vendeur: "Sneakers d'Antan", infoVendeur: "4,8 · 63 ventes", motif: "Prix anormal", classeMotif: "tag tag-rose", detail: "+240 % vs ventes similaires", risque: 82, prix: "3 900 €" },
-  { id: 2, titre: "Lot cassettes VHS Disney", reference: "CL-2026-0048297", vendeur: "RetroDeal", infoVendeur: "Nouveau · 0 vente", motif: "Coordonnées", classeMotif: "tag", detail: "Numéro dans la description", risque: 64, prix: "45 €" },
-  { id: 3, titre: "Poster signé Star Wars 1977", reference: "CL-2026-0048288", vendeur: "Ciné Mémoire", infoVendeur: "4,9 · 120 ventes", motif: "Photo suspecte", classeMotif: "tag", detail: "Image vue sur une autre annonce", risque: 47, prix: "650 €" },
-  { id: 4, titre: "Walkman Sony WM-2 1981", reference: "CL-2026-0048270", vendeur: "Sillons", infoVendeur: "5,0 · 41 ventes", motif: "Rayon incertain", classeMotif: "tag tag-blanc", detail: "Pas de rayon « Audio »", risque: 12, prix: "210 €" },
-];
+function messageSession(erreur: ErreurApi): string | null {
+  if (erreur.type === "non-authentifie") {
+    return "Ta session a expiré ou tu n'es plus connecté. Reconnecte-toi pour continuer la modération.";
+  }
+  return null;
+}
 
-const MENU = [
-  { libelle: "Alertes fraude", badge: "4" },
-  { libelle: "Signalements", badge: "7" },
-  { libelle: "Modération chat" },
-  { libelle: "Rayons" },
-  { libelle: "Utilisateurs" },
-  { libelle: "Transactions" },
-  { libelle: "Charte" },
-  { libelle: "Stats" },
-];
+/** Erreur de chargement de la file. */
+function messageListe(erreur: unknown): string {
+  if (erreur instanceof ErreurApi) {
+    const session = messageSession(erreur);
+    if (session) return session;
+    if (erreur.type === "interdit") return "Ton compte n'a pas les droits d'administration nécessaires pour modérer les annonces.";
+  }
+  return messageErreur(erreur);
+}
 
-function styleRisque(n: number) {
-  const base = { display: "inline-flex", alignItems: "center", justifyContent: "center", width: 56, height: 36, fontSize: 22, border: "var(--bord)" };
-  if (n >= 70) return { ...base, background: "var(--rose)" };
-  if (n >= 40) return { ...base, background: "var(--noir)", color: "var(--jaune)" };
-  return { ...base, background: "var(--blanc)" };
+/** Erreur d'une decision : l'action proposee depend de ce que l'on sait de l'etat reel. */
+function retourErreur(erreur: unknown): Retour {
+  if (!(erreur instanceof ErreurApi)) {
+    return { type: "erreur", texte: "Une erreur inattendue est survenue. Actualise la file avant de réessayer.", actualiser: true, reconnexion: false };
+  }
+  const session = messageSession(erreur);
+  if (session) {
+    return { type: "erreur", texte: session, actualiser: false, reconnexion: true };
+  }
+  switch (erreur.type) {
+    case "interdit":
+      return {
+        type: "erreur",
+        texte: "Décision refusée : ton compte n'a pas les droits nécessaires, ou cette annonce t'appartient (un administrateur ne peut pas modérer sa propre annonce).",
+        actualiser: false,
+        reconnexion: false,
+      };
+    case "reseau":
+      // La requete a pu atteindre le serveur : l'etat reel est inconnu.
+      return {
+        type: "erreur",
+        texte: "Impossible de confirmer la décision : elle a peut-être été enregistrée. Actualise la file avant toute nouvelle tentative.",
+        actualiser: true,
+        reconnexion: false,
+      };
+    default:
+      if (erreur.statut === 404) {
+        return { type: "erreur", texte: "Cette annonce n'existe plus.", actualiser: true, reconnexion: false };
+      }
+      if (erreur.statut === 409) {
+        return {
+          type: "erreur",
+          texte: "Cette annonce a déjà été traitée, peut-être par un autre administrateur.",
+          actualiser: true,
+          reconnexion: false,
+        };
+      }
+      return { type: "erreur", texte: erreur.message, actualiser: true, reconnexion: false };
+  }
 }
 
 export function Admin() {
-  const [traites, setTraites] = useState<number[]>([]);
-  const [message, setMessage] = useState("");
-  const file = FILE.filter((s) => !traites.includes(s.id));
+  const [annonces, setAnnonces] = useState<Annonce[] | null>(null);
+  const [chargement, setChargement] = useState(true);
+  const [erreurListe, setErreurListe] = useState<unknown>(null);
+  // Annonces dont la decision est confirmee par l'API : jamais reaffichees, meme si une
+  // actualisation lancee avant la decision revient apres elle.
+  const [traitees, setTraitees] = useState<ReadonlySet<number>>(new Set());
+  const [enCours, setEnCours] = useState<ReadonlySet<number>>(new Set());
+  const [apercu, setApercu] = useState<number | null>(null);
+  const [retour, setRetour] = useState<Retour | null>(null);
 
-  const traiter = (s: Signalement, verdict: string) => {
-    setTraites([...traites, s.id]);
-    setMessage(`« ${s.titre} » ${verdict}. Le vendeur est notifié.`);
-  };
+  // Verrou synchrone : deux clics rapides ne lancent jamais deux decisions sur la meme annonce.
+  const decisionsEnCours = useRef(new Set<number>());
+  // Seule la derniere actualisation de la file peut mettre a jour l'affichage.
+  const derniereActualisation = useRef(0);
+  const actualisationCourante = useRef<AbortController | null>(null);
+
+  /** Lance une lecture de la file ; la precedente est annulee et son resultat ignore. */
+  const lancerActualisation = useCallback(() => {
+    actualisationCourante.current?.abort();
+    const controleur = new AbortController();
+    actualisationCourante.current = controleur;
+    const numero = ++derniereActualisation.current;
+
+    listerAnnoncesEnAttente(controleur.signal).then(
+      (liste) => {
+        if (numero !== derniereActualisation.current || controleur.signal.aborted) return;
+        setAnnonces(liste);
+        setErreurListe(null);
+        setChargement(false);
+      },
+      (erreur: unknown) => {
+        if (numero !== derniereActualisation.current || controleur.signal.aborted) return;
+        setErreurListe(erreur);
+        setChargement(false);
+      },
+    );
+  }, []);
+
+  /** Actualisation demandee (bouton, apres une decision) : l'etat de chargement est affiche. */
+  const actualiser = useCallback(() => {
+    setChargement(true);
+    lancerActualisation();
+  }, [lancerActualisation]);
+
+  // Premier chargement : l'etat initial est deja "chargement".
+  useEffect(() => {
+    lancerActualisation();
+    return () => actualisationCourante.current?.abort();
+  }, [lancerActualisation]);
+
+  async function decider(annonce: Annonce, decision: DecisionModeration) {
+    if (decisionsEnCours.current.has(annonce.id)) return;
+    decisionsEnCours.current.add(annonce.id);
+    setEnCours(new Set(decisionsEnCours.current));
+    setRetour(null);
+
+    try {
+      const resultat = await DECISIONS[decision](annonce.id);
+      // Retrait de la file uniquement apres confirmation de l'API.
+      setTraitees((precedentes) => new Set(precedentes).add(resultat.id));
+      setRetour({
+        type: "succes",
+        texte:
+          decision === "approuver"
+            ? `« ${resultat.titre} » est approuvée : elle est maintenant visible dans le catalogue.`
+            : `« ${resultat.titre} » est refusée : elle reste invisible du catalogue.`,
+      });
+      actualiser();
+    } catch (erreur) {
+      setRetour(retourErreur(erreur));
+    } finally {
+      decisionsEnCours.current.delete(annonce.id);
+      setEnCours(new Set(decisionsEnCours.current));
+    }
+  }
+
+  const file = annonces?.filter((a) => !traitees.has(a.id)) ?? null;
+  const utilisateur = keycloak.tokenParsed?.preferred_username;
 
   const lienMenu = { display: "flex", justifyContent: "space-between", alignItems: "center", padding: "10px 20px", color: "var(--jaune)", textDecoration: "none", font: "400 20px var(--font-titre)", textTransform: "uppercase", borderBottom: "1px solid #333" } as const;
 
@@ -65,17 +175,19 @@ export function Admin() {
           </p>
         </div>
         <a href={lien("admin")} aria-current="page" style={{ ...lienMenu, background: "var(--jaune)", color: "var(--noir)", borderBottom: 0 }}>
-          Modération <span className="tag">{file.length}</span>
+          Modération <span className="tag">{file ? file.length : "—"}</span>
         </a>
-        {MENU.map((m) => (
-          <a key={m.libelle} href={lien("admin")} style={lienMenu}>
-            {m.libelle}
-            {m.badge ? <span className="tag tag-rose">{m.badge}</span> : null}
-          </a>
-        ))}
-        <p className="mono-b" style={{ marginTop: "auto", padding: 20, fontSize: 11 }}>
-          Connectée : Camille (admin)
+        <a href={lien("accueil")} style={lienMenu}>
+          Catalogue public
+        </a>
+        <p className="mono-b" style={{ padding: "14px 20px", fontSize: 11 }}>
+          Signalements, utilisateurs et statistiques : bientôt disponibles.
         </p>
+        {typeof utilisateur === "string" && utilisateur ? (
+          <p className="mono-b" style={{ marginTop: "auto", padding: 20, fontSize: 11 }}>
+            Connecté : {utilisateur}
+          </p>
+        ) : null}
       </nav>
 
       <main id="contenu" className="stack" style={{ flex: "999 1 760px", minWidth: 0, padding: 32, ...ecart(28) }}>
@@ -84,183 +196,209 @@ export function Admin() {
             Modération<span className="point">.</span>
           </h1>
           <p className="mono-b" style={{ marginTop: 8 }}>
-            Annonces que le contrôle auto n'a pas pu valider seul
+            Annonces en attente de validation avant leur publication dans le catalogue
           </p>
         </div>
 
         <div className="grid-stats">
           <div className="box pad-s">
             <p className="mono-b petit">En attente</p>
-            <p className="disp" style={{ fontSize: 56 }}>
-              {file.length}
-            </p>
-          </div>
-          <div className="box pad-s">
-            <p className="mono-b petit">Auto-validées 24 h</p>
-            <p className="disp" style={{ fontSize: 56 }}>
-              [XX] %
-            </p>
-          </div>
-          <div className="box pad-s bg-rose">
-            <p className="mono-b petit">Alertes fraude</p>
-            <p className="disp" style={{ fontSize: 56 }}>
-              4
+            <p className="disp" style={{ fontSize: 56 }} data-testid="total-en-attente">
+              {file ? file.length : "—"}
             </p>
           </div>
           <div className="box pad-s bg-noir">
-            <p className="mono-b petit">Délai moyen</p>
+            <p className="mono-b petit">Traitées pendant cette session</p>
             <p className="disp" style={{ fontSize: 56 }}>
-              [XX] h
+              {traitees.size}
             </p>
           </div>
         </div>
 
-        <section className="box" aria-labelledby="file">
+        <section className="box" aria-labelledby="file" aria-busy={chargement}>
           <div className="row between" style={{ padding: "14px 16px", borderBottom: "var(--bord)" }}>
             <h2 id="file" className="disp titre-s">
               File de modération
             </h2>
-            <div>
-              <label htmlFor="motif" className="sr-only">
-                Filtrer par motif
-              </label>
-              <select id="motif" className="select">
-                <option>Tous les motifs</option>
-                <option>Prix anormal</option>
-                <option>Coordonnées détectées</option>
-                <option>Photo suspecte</option>
-                <option>Rayon incertain</option>
-              </select>
-            </div>
+            <button type="button" className="btn btn-s btn-blanc" onClick={actualiser} disabled={chargement}>
+              {chargement ? "Actualisation…" : "Actualiser"}
+            </button>
           </div>
-          {message ? (
+
+          {retour?.type === "succes" ? (
             <p role="status" className="bg-noir mono-b" style={{ padding: "10px 16px" }}>
-              {message}
+              {retour.texte}
             </p>
           ) : null}
-          <div className="table-scroll">
-            <table className="tableau" style={{ minWidth: 880 }}>
-              <thead>
-                <tr>
-                  <th scope="col" style={{ paddingLeft: 16 }}>
-                    Annonce
-                  </th>
-                  <th scope="col">Vendeur</th>
-                  <th scope="col">Motif auto</th>
-                  <th scope="col">Risque</th>
-                  <th scope="col">Prix</th>
-                  <th scope="col">
-                    <span className="sr-only">Actions</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {file.map((s) => (
-                  <tr key={s.id}>
-                    <td style={{ paddingLeft: 16 }}>
-                      <div className="row" style={{ ...ecart(10), flexWrap: "nowrap" }}>
-                        <Photo style={{ width: 48, height: 48, flex: "none", border: "2px solid var(--noir)" }} />
-                        <div>
-                          <strong>{s.titre}</strong>
-                          <p className="mono" style={{ fontSize: 11 }}>
-                            {s.reference}
-                          </p>
-                        </div>
-                      </div>
-                    </td>
-                    <td>
-                      {s.vendeur}
-                      <p className="mono-b" style={{ fontSize: 11 }}>
-                        {s.infoVendeur}
-                      </p>
-                    </td>
-                    <td>
-                      <span className={s.classeMotif}>{s.motif}</span>
-                      <p className="mono-b" style={{ fontSize: 11, marginTop: 4 }}>
-                        {s.detail}
-                      </p>
-                    </td>
-                    <td>
-                      <span className="disp" style={styleRisque(s.risque)} aria-label={`Score de risque ${s.risque} sur 100`}>
-                        {s.risque}
-                      </span>
-                    </td>
-                    <td className="disp" style={{ fontSize: 22 }}>
-                      {s.prix}
-                    </td>
-                    <td style={{ paddingRight: 16 }}>
-                      <div className="row end" style={{ ...ecart(6), flexWrap: "nowrap" }}>
-                        <button type="button" className="btn btn-s btn-blanc" aria-label={`Voir ${s.titre}`}>
-                          Voir
-                        </button>
-                        <button type="button" className="btn btn-s" onClick={() => traiter(s, "approuvée et publiée")} aria-label={`Approuver ${s.titre}`}>
-                          Approuver
-                        </button>
-                        <button type="button" className="btn btn-s btn-rose" onClick={() => traiter(s, "refusée")} aria-label={`Refuser ${s.titre}`}>
-                          Refuser
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
+          {retour?.type === "erreur" ? (
+            <div role="alert" className="bg-rose" style={{ padding: "12px 16px", borderBottom: "var(--bord)" }}>
+              <p style={{ fontWeight: 700 }}>{retour.texte}</p>
+              <div className="row" style={{ ...ecart(8), marginTop: 8 }}>
+                {retour.actualiser ? (
+                  <button type="button" className="btn btn-s" onClick={actualiser} disabled={chargement}>
+                    Actualiser la file
+                  </button>
+                ) : null}
+                {retour.reconnexion ? (
+                  <button
+                    type="button"
+                    className="btn btn-s btn-blanc"
+                    onClick={() => {
+                      void keycloak.login({ redirectUri: `${window.location.origin}${window.location.pathname}${lien("admin")}` });
+                    }}
+                  >
+                    Se reconnecter
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
 
-        <div className="split" style={ecart(28)}>
-          <section className="box pad-s main" style={{ flexBasis: 440 }} aria-labelledby="fraude">
-            <div className="row between" style={{ marginBottom: 10 }}>
-              <h2 id="fraude" className="disp titre-s">
-                Alertes fraude
-              </h2>
-              <span className="tag tag-jaune">Outil anti-fraude connecté</span>
+          {erreurListe !== null ? (
+            <div role="alert" className="pad-s stack" style={{ borderBottom: "var(--bord)", ...ecart(10) }}>
+              <p style={{ fontWeight: 700 }}>
+                {file ? "Actualisation impossible : la file affichée n'est peut-être plus à jour." : "File de modération indisponible."}
+              </p>
+              <p>{messageListe(erreurListe)}</p>
+              <div>
+                <button type="button" className="btn btn-s" onClick={actualiser} disabled={chargement}>
+                  Réessayer
+                </button>
+              </div>
             </div>
-            <ul style={{ listStyle: "none", margin: 0, padding: 0, fontSize: 14 }}>
-              {[
-                ["Critique", "tag tag-rose", "Air Jordan 1 « Chicago » : 1 150 € → 3 900 € en 2 h"],
-                ["Moyen", "tag", "Compte créé hier, 14 annonces publiées"],
-                ["Moyen", "tag", "3 tentatives d'envoi de numéro dans le chat (RetroDeal)"],
-              ].map(([niveau, classe, texte], i, tout) => (
-                <li key={texte} className="row" style={{ ...ecart(12), padding: "10px 0", borderBottom: i < tout.length - 1 ? "2px solid var(--noir)" : 0 }}>
-                  <span className={classe}>{niveau}</span>
-                  <span style={{ flex: "1 1 240px" }}>{texte}</span>
-                  <a href={lien("admin")} className="mono-b petit">
-                    Examiner
-                  </a>
-                </li>
-              ))}
-            </ul>
-          </section>
-          <section className="box pad-s side" aria-labelledby="rayons-admin">
-            <h2 id="rayons-admin" className="disp titre-s" style={{ marginBottom: 10 }}>
-              Rayons
-            </h2>
-            <ul className="mono-b" style={{ listStyle: "none", margin: "0 0 14px", padding: 0 }}>
-              {[
-                ["Sneakers", 212],
-                ["Figurines", 348],
-                ["Posters & autographes", 97],
-                ["Vidéo & cassettes", 64],
-              ].map(([nom, total], i, tout) => (
-                <li key={nom} className="row between" style={{ padding: "7px 0", borderBottom: i < tout.length - 1 ? "2px solid var(--noir)" : 0 }}>
-                  <span>{nom}</span>
-                  <span>{total}</span>
-                </li>
-              ))}
-            </ul>
-            <div className="groupe-champ">
-              <label htmlFor="nouveau-rayon" className="sr-only">
-                Nouveau rayon
-              </label>
-              <input id="nouveau-rayon" className="champ" style={{ height: 48 }} placeholder="Nouveau rayon" />
-              <button type="button" className="btn">
-                Créer
-              </button>
+          ) : null}
+
+          {file === null && chargement ? (
+            <p role="status" className="mono-b" style={{ padding: "16px" }}>
+              Chargement des annonces en attente…
+            </p>
+          ) : null}
+
+          {file !== null && file.length === 0 ? (
+            <p className="mono-b" style={{ padding: "16px" }}>
+              Aucune annonce en attente : la file est vide.
+            </p>
+          ) : null}
+
+          {file !== null && file.length > 0 ? (
+            <div className="table-scroll">
+              <table className="tableau" style={{ minWidth: 760 }}>
+                <thead>
+                  <tr>
+                    <th scope="col" style={{ paddingLeft: 16 }}>
+                      Annonce
+                    </th>
+                    <th scope="col">Description</th>
+                    <th scope="col">Prix</th>
+                    <th scope="col">Statut</th>
+                    <th scope="col">
+                      <span className="sr-only">Actions</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {file.map((a) => {
+                    const occupee = enCours.has(a.id);
+                    const ouvert = apercu === a.id;
+                    return (
+                      <Fragment key={a.id}>
+                        <tr aria-busy={occupee}>
+                          <td style={{ paddingLeft: 16, maxWidth: 240 }}>
+                            <strong style={{ overflowWrap: "anywhere" }}>{a.titre}</strong>
+                            <p className="mono" style={{ fontSize: 11 }}>
+                              Annonce n° {a.id}
+                            </p>
+                          </td>
+                          <td style={{ maxWidth: 320 }}>
+                            <p style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{a.description}</p>
+                          </td>
+                          <td className="disp" style={{ fontSize: 22, whiteSpace: "nowrap" }}>
+                            {formaterPrix(a.prix)}
+                          </td>
+                          <td>
+                            <span className="tag tag-blanc">{a.statut}</span>
+                          </td>
+                          <td style={{ paddingRight: 16 }}>
+                            <div className="row end" style={{ ...ecart(6), flexWrap: "nowrap" }}>
+                              <button
+                                type="button"
+                                className="btn btn-s btn-blanc"
+                                aria-expanded={ouvert}
+                                aria-controls={`apercu-${a.id}`}
+                                aria-label={`${ouvert ? "Masquer l'aperçu de" : "Voir l'aperçu de"} ${a.titre}`}
+                                onClick={() => setApercu(ouvert ? null : a.id)}
+                              >
+                                {ouvert ? "Masquer" : "Voir"}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-s"
+                                disabled={occupee}
+                                onClick={() => void decider(a, "approuver")}
+                                aria-label={`Approuver ${a.titre}`}
+                              >
+                                Approuver
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-s btn-rose"
+                                disabled={occupee}
+                                onClick={() => void decider(a, "refuser")}
+                                aria-label={`Refuser ${a.titre}`}
+                              >
+                                Refuser
+                              </button>
+                            </div>
+                            {occupee ? (
+                              <p className="mono-b petit" style={{ marginTop: 6, textAlign: "right" }}>
+                                Décision en cours…
+                              </p>
+                            ) : null}
+                          </td>
+                        </tr>
+                        {ouvert ? (
+                          <tr id={`apercu-${a.id}`}>
+                            <td colSpan={5} style={{ padding: 16, background: "var(--blanc)" }}>
+                              <ApercuAnnonce annonce={a} />
+                            </td>
+                          </tr>
+                        ) : null}
+                      </Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
-          </section>
-        </div>
+          ) : null}
+        </section>
       </main>
     </div>
+  );
+}
+
+/**
+ * Apercu complet avant decision. L'annonce EN_ATTENTE n'est pas lisible sur la fiche publique
+ * (404 avant approbation) : elle est donc affichee ici, a partir de la file.
+ */
+function ApercuAnnonce({ annonce }: { annonce: Annonce }) {
+  return (
+    <section aria-label={`Aperçu de ${annonce.titre}`} className="split" style={ecart(20)}>
+      <div className="main stack" style={ecart(10)}>
+        <p className="mono-b petit">Aperçu · annonce n° {annonce.id}</p>
+        <h3 className="disp" style={{ fontSize: 34, overflowWrap: "anywhere" }}>
+          {annonce.titre}
+        </h3>
+        <p style={{ maxWidth: "68ch", whiteSpace: "pre-line", overflowWrap: "anywhere" }}>{annonce.description}</p>
+      </div>
+      <div className="side stack" style={ecart(10)}>
+        <span className="disp bg-noir" style={{ fontSize: 44, padding: "4px 12px 0", alignSelf: "flex-start" }}>
+          {formaterPrix(annonce.prix)}
+        </span>
+        <span className="tag tag-blanc" style={{ alignSelf: "flex-start" }}>
+          {annonce.statut}
+        </span>
+        <p className="mono-b petit">Photos, vendeur et livraison ne sont pas encore renseignés sur les annonces.</p>
+      </div>
+    </section>
   );
 }

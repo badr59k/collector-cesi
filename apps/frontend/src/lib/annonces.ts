@@ -194,3 +194,54 @@ export async function creerAnnonce(annonce: NouvelleAnnonce, client: ClientApi =
   }
   return reponse;
 }
+
+/* ---------- Moderation (administrateur, routes /api/admin/annonces) ---------- */
+
+export type DecisionModeration = "approuver" | "refuser";
+
+/** Statut que l'API doit renvoyer apres chaque decision. */
+const STATUT_APRES_DECISION: Record<DecisionModeration, string> = {
+  approuver: "PUBLIEE",
+  refuser: "REFUSEE",
+};
+
+/**
+ * Annonces en attente de moderation (role ADMIN, jeton envoye). Chaque element doit etre une
+ * annonce EN_ATTENTE : toute autre reponse est une anomalie.
+ */
+export async function listerAnnoncesEnAttente(signal?: AbortSignal, client: ClientApi = api): Promise<Annonce[]> {
+  const reponse = await client.requete<unknown>("/api/admin/annonces/en-attente", { authentifie: true, signal });
+  if (!Array.isArray(reponse) || !reponse.every((a) => estAnnonce(a) && a.statut === STATUT_EN_ATTENTE)) {
+    throw new ErreurApi("http", REPONSE_INATTENDUE);
+  }
+  return reponse;
+}
+
+async function deciderModeration(id: number, decision: DecisionModeration, client: ClientApi): Promise<Annonce> {
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    throw new ErreurApi("http", "Annonce introuvable.", 404);
+  }
+  // Aucun corps : le statut cible est impose par la route appelee, jamais envoye par le navigateur.
+  const reponse = await client.requete<unknown>(`/api/admin/annonces/${id}/${decision}`, {
+    methode: "POST",
+    authentifie: true,
+  });
+  if (!estAnnonce(reponse) || reponse.id !== id || reponse.statut !== STATUT_APRES_DECISION[decision]) {
+    // La decision a pu etre appliquee : ne pas annoncer d'echec, faire verifier la file.
+    throw new ErreurApi(
+      "http",
+      "Le serveur a répondu de façon inattendue : la décision a peut-être été enregistrée. Actualise la file avant de réessayer.",
+    );
+  }
+  return reponse;
+}
+
+/** EN_ATTENTE -> PUBLIEE. L'annonce devient visible dans le catalogue public. */
+export function approuverAnnonce(id: number, client: ClientApi = api): Promise<Annonce> {
+  return deciderModeration(id, "approuver", client);
+}
+
+/** EN_ATTENTE -> REFUSEE. L'annonce reste invisible du catalogue public. */
+export function refuserAnnonce(id: number, client: ClientApi = api): Promise<Annonce> {
+  return deciderModeration(id, "refuser", client);
+}
