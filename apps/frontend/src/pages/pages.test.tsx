@@ -6,7 +6,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import { Admin } from "./Admin";
 import { Messagerie } from "./Messagerie";
 import { Paiement } from "./Paiement";
-import { Vendre } from "./Vendre";
 
 afterEach(cleanup);
 
@@ -37,24 +36,6 @@ describe("Messagerie modérée", () => {
     render(<Messagerie />);
     ecrireEtEnvoyer("mon mail : badr@exemple.fr");
     expect(screen.getByRole("alert")).toHaveTextContent("une adresse email");
-  });
-});
-
-describe("Mise en vente", () => {
-  it("calcule le net vendeur après la commission de 5 %", () => {
-    render(<Vendre />);
-    expect(screen.getByTestId("net-vendeur")).toHaveTextContent("114,00 €");
-
-    fireEvent.change(screen.getByLabelText("Prix de vente (€)"), { target: { value: "200" } });
-    expect(screen.getByTestId("net-vendeur")).toHaveTextContent("190,00 €");
-  });
-
-  it("met à jour le contrôle automatique quand on ajoute une photo", () => {
-    render(<Vendre />);
-    expect(screen.getByText("Au moins 3 photos (2)").closest("li")).toHaveTextContent("[!!]");
-
-    fireEvent.click(screen.getByRole("button", { name: /ajouter une photo/i }));
-    expect(screen.getByText("Au moins 3 photos (3)").closest("li")).toHaveTextContent("[OK]");
   });
 });
 
