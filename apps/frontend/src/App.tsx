@@ -25,7 +25,7 @@ const PAGES: Record<Route, ComponentType> = {
 
 const TITRES: Record<Route, string> = {
   accueil: "Catalogue",
-  article: "Boba Fett Kenner 1979",
+  article: "Annonce",
   paiement: "Paiement",
   espace: "Mon espace",
   messagerie: "Messagerie",

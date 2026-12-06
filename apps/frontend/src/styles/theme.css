@@ -419,6 +419,16 @@ textarea {
   color: var(--jaune);
 }
 
+/* Fonctionnalité pas encore disponible : bordure en pointillés, pas d'effet au survol. */
+.btn:disabled,
+.btn:disabled:hover,
+.champ:disabled {
+  background: var(--blanc);
+  color: var(--noir);
+  border-style: dashed;
+  cursor: not-allowed;
+}
+
 .compteur {
   position: absolute;
   top: -11px;

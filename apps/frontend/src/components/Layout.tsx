@@ -1,7 +1,7 @@
 import type { CSSProperties, ReactNode } from "react";
-import type { Article } from "../data/catalogue";
+import type { Annonce } from "../lib/annonces";
 import { formaterPrix } from "../lib/regles";
-import { lien, type Route } from "../lib/router";
+import { lien, lienArticle, type Route } from "../lib/router";
 import { Icone } from "./Icone";
 import { keycloak } from "../lib/keycloak";
 
@@ -91,15 +91,16 @@ export function Entete() {
           onSubmit={(e) => e.preventDefault()}
         >
           <label htmlFor="recherche" className="sr-only">
-            Rechercher un objet
+            Rechercher un objet (bientôt disponible)
           </label>
           <input
             id="recherche"
             className="champ"
             type="search"
-            placeholder="Boba Fett, Jordan 1, VHS Disney…"
+            placeholder="Recherche bientôt disponible"
+            disabled
           />
-          <button type="submit" className="btn">
+          <button type="submit" className="btn" disabled>
             Fouiller
           </button>
         </form>
@@ -188,69 +189,43 @@ export function NavEspace({ actif }: { actif: Route }) {
   );
 }
 
-export function CarteArticle({
-  article,
-  etiquette,
-}: {
-  article: Article;
-  etiquette?: string;
-}) {
-  const enBaisse =
-    article.ancienPrix !== undefined && article.ancienPrix > article.prix;
+/** Inclinaison decorative de la carte, stable pour une annonce donnee (style Fanzine). */
+const INCLINAISONS = [-1, 1.5, -0.5, 1, -1.5, 0.5];
+
+/**
+ * Carte d'une annonce du catalogue. N'affiche que les donnees reelles de l'API (titre, prix,
+ * identifiant) : pas de photo, de vendeur ni de frais de port tant que le back-end ne les
+ * fournit pas.
+ */
+export function CarteAnnonce({ annonce }: { annonce: Annonce }) {
   return (
     <article
       className="box carte card-tilt"
-      style={{ transform: `rotate(${article.inclinaison}deg)` }}
+      style={{ transform: `rotate(${INCLINAISONS[annonce.id % INCLINAISONS.length]}deg)` }}
     >
-      <a href={lien("article")} className="carte-lien">
-        <Photo libelle={article.photo} format={article.format} />
+      <a href={lienArticle(annonce.id)} className="carte-lien">
+        <Photo libelle="Photo à venir" format="4 / 3" />
         <div className="carte-corps">
           <div className="row" style={{ "--gap": "6px" } as CSSProperties}>
-            {etiquette ? (
-              <span className="tag tag-jaune">{etiquette}</span>
-            ) : (
-              <span className="tag">
-                <Icone nom="coche" taille={14} />
-                Vérifié
-              </span>
-            )}
-            {enBaisse ? (
-              <span className="tag tag-rose">Prix en baisse</span>
-            ) : null}
+            {/* Seules les annonces approuvees par la moderation sont publiees. */}
+            <span className="tag">
+              <Icone nom="coche" taille={14} />
+              Vérifié
+            </span>
           </div>
           <h3 style={{ fontSize: 15, fontWeight: 700, lineHeight: 1.25 }}>
-            {article.titre}
+            {annonce.titre}
           </h3>
           <div className="row between baseline">
             <span className="disp" style={{ fontSize: 30 }}>
-              {formaterPrix(article.prix)}
+              {formaterPrix(annonce.prix)}
             </span>
-            <span
-              className="mono"
-              style={{
-                fontSize: 11,
-                textAlign: "right",
-                textTransform: "uppercase",
-              }}
-            >
-              {article.boutique} <br />
-              Particulier
+            <span className="mono petit" style={{ textTransform: "uppercase" }}>
+              Annonce n° {annonce.id}
             </span>
           </div>
-          <span className="mono petit">
-            {article.port > 0
-              ? `+ ${formaterPrix(article.port)} DE PORT`
-              : "PORT OFFERT"}
-          </span>
         </div>
       </a>
-      <button
-        type="button"
-        className="btn-icone fav"
-        aria-label={`Ajouter ${article.titre} aux favoris`}
-      >
-        <Icone nom="coeur" />
-      </button>
     </article>
   );
 }
