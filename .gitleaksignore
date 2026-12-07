@@ -7,3 +7,9 @@
 
 # Faux positif : identifiant S3 chiffre avec Kubernetes Sealed Secrets.
 0dde6ce621782b8e502e13a94d5fb5fb83561c02:infra/k8s/base/annonces-service/sealed-secret-photos.yaml:generic-api-key:10
+
+# Faux positifs : valeurs chiffrees avec Kubernetes Sealed Secrets.
+# Exceptions limitees aux detections du commit ee8b5f5.
+ee8b5f5305fede17448afab8b3b00651aaf9363f:infra/k8s/base/postgres-messagerie/sealed-secret-db.yaml:generic-api-key:9
+ee8b5f5305fede17448afab8b3b00651aaf9363f:infra/k8s/base/messagerie-service/sealed-secret-keycloak.yaml:generic-api-key:9
+ee8b5f5305fede17448afab8b3b00651aaf9363f:infra/k8s/base/postgres-messagerie/sealed-secret-admin.yaml:generic-api-key:9
