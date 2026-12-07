@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { GaleriePhotos } from "../components/Galerie";
 import { ErreurApi } from "../lib/api";
 import {
   approuverAnnonce,
@@ -378,12 +379,14 @@ export function Admin() {
 
 /**
  * Apercu complet avant decision. L'annonce EN_ATTENTE n'est pas lisible sur la fiche publique
- * (404 avant approbation) : elle est donc affichee ici, a partir de la file.
+ * (404 avant approbation) : elle est donc affichee ici, a partir de la file. Ses photos sont
+ * privees : elles sont lues avec le jeton de l'administrateur, jamais par une URL publique.
  */
 function ApercuAnnonce({ annonce }: { annonce: Annonce }) {
   return (
     <section aria-label={`Aperçu de ${annonce.titre}`} className="split" style={ecart(20)}>
       <div className="main stack" style={ecart(10)}>
+        <GaleriePhotos annonceId={annonce.id} titre={annonce.titre} authentifie etiquette={`Photos de « ${annonce.titre} »`} />
         <p className="mono-b petit">Aperçu · annonce n° {annonce.id}</p>
         <h3 className="disp" style={{ fontSize: 34, overflowWrap: "anywhere" }}>
           {annonce.titre}
@@ -397,7 +400,7 @@ function ApercuAnnonce({ annonce }: { annonce: Annonce }) {
         <span className="tag tag-blanc" style={{ alignSelf: "flex-start" }}>
           {annonce.statut}
         </span>
-        <p className="mono-b petit">Photos, vendeur et livraison ne sont pas encore renseignés sur les annonces.</p>
+        <p className="mono-b petit">Vendeur et livraison ne sont pas encore renseignés sur les annonces.</p>
       </div>
     </section>
   );

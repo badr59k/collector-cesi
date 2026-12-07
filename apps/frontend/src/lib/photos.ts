@@ -238,7 +238,11 @@ export function erreurPhoto(erreur: unknown, action: ActionPhoto): { message: st
     return resultat("Ta session a expiré ou tu n'es plus connecté. Reconnecte-toi, puis réessaie.", { reconnexion: true });
   }
   if (erreur.type === "interdit") {
-    return resultat("Action refusée : ton compte n'a pas les droits de vendeur nécessaires pour gérer ces photos.");
+    return resultat(
+      action === "lecture"
+        ? "Accès refusé : ton compte ne peut pas consulter ces photos."
+        : "Action refusée : ton compte n'a pas les droits de vendeur nécessaires pour gérer ces photos.",
+    );
   }
   if (erreur.type === "reseau") {
     switch (action) {

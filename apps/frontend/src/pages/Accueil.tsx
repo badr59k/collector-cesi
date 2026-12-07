@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { PremierePhoto } from "../components/Galerie";
 import { CarteAnnonce, ChoixLangue, Logo, NavCompte, Pied, Photo } from "../components/Layout";
 import { listerAnnonces, messageErreur, trierAnnonces, type Annonce, type TriAnnonces } from "../lib/annonces";
 import { keycloak } from "../lib/keycloak";
@@ -89,7 +90,8 @@ export function Accueil({ connecte = true }: { connecte?: boolean }) {
           <div style={{ flex: "1 1 360px", position: "relative", minHeight: 460 }}>
             {derniere ? (
               <a href={lienArticle(derniere.id)} className="box card-tilt" style={{ position: "absolute", inset: "0 40px 60px 0", transform: "rotate(-3deg)" }} aria-label={`Voir la dernière arrivée : ${derniere.titre}`}>
-                <Photo libelle="Photo à venir" style={{ height: "100%", aspectRatio: "auto" }} />
+                {/* Image decorative : le lien porte deja le titre de l'annonce. */}
+                <PremierePhoto key={derniere.id} annonceId={derniere.id} alt="" format="auto" style={{ height: "100%" }} />
               </a>
             ) : (
               <div className="box card-tilt" style={{ position: "absolute", inset: "0 40px 60px 0", transform: "rotate(-3deg)" }} aria-hidden="true">
@@ -265,7 +267,12 @@ export function Accueil({ connecte = true }: { connecte?: boolean }) {
                 </p>
                 <div className="grid-cards">
                   {trierAnnonces(annonces, tri).map((a) => (
-                    <CarteAnnonce key={a.id} annonce={a} />
+                    <CarteAnnonce
+                      key={a.id}
+                      annonce={a}
+                      // Titre juste a cote dans le lien : photo decorative, chargee a l'approche de l'ecran.
+                      photo={<PremierePhoto annonceId={a.id} alt="" differer />}
+                    />
                   ))}
                 </div>
               </>

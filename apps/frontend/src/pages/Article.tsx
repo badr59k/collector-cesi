@@ -1,6 +1,7 @@
 import { useEffect, type ReactNode } from "react";
 import { Icone } from "../components/Icone";
-import { Page, Photo } from "../components/Layout";
+import { GaleriePhotos } from "../components/Galerie";
+import { Page } from "../components/Layout";
 import { estIntrouvable, lireAnnonce, messageErreur, type Annonce } from "../lib/annonces";
 import { formaterPrix } from "../lib/regles";
 import { lien, useIdArticle } from "../lib/router";
@@ -83,12 +84,12 @@ function DetailAnnonce({ annonce }: { annonce: Annonce }) {
       </nav>
 
       <div className="split">
-        <section aria-label="Photos de l'annonce" className="main stack">
-          <div className="box tilt-g">
-            <Photo libelle="Photos à venir" format="4 / 3" style={{ maxHeight: 640 }} />
+        <div className="main">
+          {/* Annonce publiee : photos lues sans jeton. */}
+          <div className="box pad-s">
+            <GaleriePhotos annonceId={annonce.id} titre={annonce.titre} />
           </div>
-          <p className="mono-b petit">Les photos des annonces arrivent dans une prochaine version.</p>
-        </section>
+        </div>
 
         <section aria-labelledby="titre-article" className="side stack" style={ecart(20)}>
           <div className="row" style={ecart(8)}>
@@ -160,7 +161,6 @@ function DetailAnnonce({ annonce }: { annonce: Annonce }) {
               Bientôt sur la fiche
             </h2>
             <ul className="mono-b stack" style={{ listStyle: "none", margin: 0, padding: 0, ...ecart(8) }}>
-              <li>Photos de l'objet</li>
               <li>Profil du vendeur et avis</li>
               <li>Historique du prix</li>
               <li>Livraison et frais de port</li>

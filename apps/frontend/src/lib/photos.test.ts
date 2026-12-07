@@ -239,6 +239,10 @@ describe("Messages d'erreur", () => {
     expect(erreurPhoto(coupure, "lecture").incertain).toBe(false);
   });
 
+  it("explique un refus de lecture sans parler des droits de vendeur", () => {
+    expect(erreurPhoto(new ErreurApi("interdit", "x", 403), "lecture").message).toBe("Accès refusé : ton compte ne peut pas consulter ces photos.");
+  });
+
   it("propose la reconnexion seulement pour une session expirée", () => {
     expect(erreurPhoto(new ErreurApi("non-authentifie", "x", 401), "ajout").reconnexion).toBe(true);
     expect(erreurPhoto(new ErreurApi("interdit", "x", 403), "ajout").reconnexion).toBe(false);

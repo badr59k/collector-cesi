@@ -806,3 +806,36 @@ fieldset {
   font-size: 13px;
   overflow-wrap: anywhere;
 }
+
+/* Photo d'annonce dans un cadre au format fixe : jamais déformée (object-fit). */
+.cadre-photo {
+  width: 100%;
+  background: var(--blanc);
+  overflow: hidden;
+}
+
+.cadre-photo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* Galerie de la fiche produit et de la modération. */
+.miniatures {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.miniature {
+  width: 72px;
+  padding: 0;
+  border: var(--bord);
+  background: var(--blanc);
+  cursor: pointer;
+}
+
+/* Miniature affichée : bordure rose et ombre portée (le contour reste réservé au focus clavier). */
+.miniature[aria-current="true"] {
+  border-color: var(--rose);
+  box-shadow: 4px 4px 0 var(--noir);
+}

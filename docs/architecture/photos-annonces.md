@@ -105,6 +105,20 @@ Une réussite complète n'est jamais annoncée tant qu'une photo n'est pas envoy
 
 Page **Mon espace** : photos de chaque annonce (tous statuts), ajout dans la limite de 5 et retrait après confirmation. Après chaque opération, les photos et le statut de l'annonce sont relus ; quand une annonce publiée ou refusée repasse en attente de validation, la page l'explique.
 
+Affichage (composants `src/components/Galerie.tsx`) :
+
+| Page | Photos affichées | Lecture |
+|---|---|---|
+| **Catalogue** | Première photo de chaque carte et de la dernière arrivée ; image « Sans photo » sinon | Publique, sans jeton |
+| **Fiche produit** | Galerie des 5 photos au plus : grande photo, boutons précédent / suivant, miniatures | Publique, sans jeton |
+| **Modération** | Même galerie dans l'aperçu, avant d'approuver ou de refuser | Jeton de l'administrateur |
+
+- Les images sont toujours lues par l'API puis affichées par une URL locale `blob:`, révoquée dès que l'image disparaît (changement d'annonce, aperçu masqué, page quittée). React ne connaît ni l'adresse ni les identifiants de MinIO.
+- Le catalogue ne lit jamais avec le jeton : une annonce redevenue privée renvoie `404` et la carte affiche « Photo indisponible ». Aucune image privée ne peut donc y apparaître.
+- Les photos d'une carte ne sont demandées qu'à l'approche de l'écran (`IntersectionObserver`). Deux affichages simultanés de la même photo publique partagent une seule requête (`src/lib/partage.ts`).
+- Une image illisible ou d'un type inattendu est remplacée par « Photo indisponible », sans bloquer la carte, la fiche ni la décision de modération.
+- Galerie au clavier : flèches gauche et droite, Début et Fin, quand le focus est dans la galerie.
+
 ## Configuration
 
 | Variable | Rôle | Valeur locale |
