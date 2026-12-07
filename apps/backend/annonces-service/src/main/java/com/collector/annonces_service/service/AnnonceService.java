@@ -2,6 +2,7 @@ package com.collector.annonces_service.service;
 
 import com.collector.annonces_service.dto.AnnonceRequest;
 import com.collector.annonces_service.dto.AnnonceResponse;
+import com.collector.annonces_service.dto.ContactAnnonceResponse;
 import com.collector.annonces_service.model.Annonce;
 import com.collector.annonces_service.repository.AnnonceRepository;
 import org.springframework.stereotype.Service;
@@ -46,6 +47,18 @@ public class AnnonceService {
     public AnnonceResponse trouverAnnonce(long id) {
         return annonceRepository.findByIdAndStatut(id, Annonce.STATUT_PUBLIEE)
                 .map(AnnonceResponse::depuis)
+                .orElseThrow(() -> new AnnonceIntrouvableException(id));
+    }
+
+    /**
+     * Etat d'une annonce pour messagerie-service (contrat interne), quel que soit son statut.
+     * Reserve a la route interne, protegee par AccesInterneMessagerie : jamais exposee au public.
+     *
+     * @throws AnnonceIntrouvableException si l'annonce n'existe pas
+     */
+    public ContactAnnonceResponse lireContactInterne(long id) {
+        return annonceRepository.findById(id)
+                .map(ContactAnnonceResponse::depuis)
                 .orElseThrow(() -> new AnnonceIntrouvableException(id));
     }
 

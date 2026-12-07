@@ -1,5 +1,6 @@
 package com.collector.messagerie_service.annonce;
 
+import com.jayway.jsonpath.JsonPath;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
@@ -15,6 +16,8 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Base64;
@@ -93,9 +96,13 @@ class ResolveurAnnonceHttpTest {
     }
 
     private ProprietesAnnoncesService proprietes(Duration delaiReponse) {
+        return proprietes(null, delaiReponse);
+    }
+
+    private ProprietesAnnoncesService proprietes(String scope, Duration delaiReponse) {
         String base = "http://localhost:" + serveur.getAddress().getPort();
         return new ProprietesAnnoncesService(base, base + CHEMIN_JETON, "collector-messagerie", "secret-de-test",
-                "annonces:contact", Duration.ofSeconds(1), delaiReponse);
+                scope, Duration.ofSeconds(1), delaiReponse);
     }
 
     private ResolveurAnnonce resolveur() {
@@ -108,12 +115,13 @@ class ResolveurAnnonceHttpTest {
     void obtientUnJetonDeServicePuisLitLAnnonce() {
         assertThat(resolveur().resoudre(7)).contains(new AnnonceContact(7, "PUBLIEE", "vendeur-sub"));
 
-        // Client credentials aupres de Keycloak : client confidentiel et scope dedie.
+        // Client credentials aupres de Keycloak : client confidentiel, sans scope (la permission est un
+        // role client affecte au compte de service).
         assertThat(demandesDeJeton).hasSize(1);
         Requete jeton = demandesDeJeton.get(0);
         assertThat(jeton.methode()).isEqualTo("POST");
         assertThat(URLDecoder.decode(jeton.corps(), StandardCharsets.UTF_8))
-                .contains("grant_type=client_credentials").contains("scope=annonces:contact");
+                .contains("grant_type=client_credentials").doesNotContain("scope=");
         assertThat(jeton.autorisation()).startsWith("Basic ");
         assertThat(new String(Base64.getDecoder().decode(jeton.autorisation().substring(6)), StandardCharsets.UTF_8))
                 .isEqualTo("collector-messagerie:secret-de-test");
@@ -141,6 +149,30 @@ class ResolveurAnnonceHttpTest {
         assertThat(demandesDeJeton).hasSize(1);
         assertThat(appelsAnnonces).hasSize(2)
                 .allSatisfy(appel -> assertThat(appel.autorisation()).isEqualTo("Bearer " + JETON_SERVICE));
+    }
+
+    @Test
+    void scopeDemandeSeulementSilEstConfigure() {
+        new ResolutionAnnonceConfig().resolveurAnnonce(proprietes("messagerie-interne", Duration.ofSeconds(2))).resoudre(7);
+
+        assertThat(URLDecoder.decode(demandesDeJeton.get(0).corps(), StandardCharsets.UTF_8)).contains("scope=messagerie-interne");
+    }
+
+    /**
+     * Contrat partage avec annonces-service (apps/backend/contrats/annonces-contact) : les memes
+     * exemples sont produits strictement par AnnonceInterneControllerTest, et interpretes ici.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"publiee.json", "en-attente.json", "refusee.json", "sans-vendeur.json"})
+    void interpreteLeContratPartageAvecAnnoncesService(String exemple) throws IOException {
+        String corps = Files.readString(Path.of("..", "contrats", "annonces-contact", exemple));
+        long id = ((Number) JsonPath.read(corps, "$.annonceId")).longValue();
+        String statut = JsonPath.read(corps, "$.statut");
+        String vendeurId = JsonPath.read(corps, "$.vendeurId");
+        reponseAnnonces = new Reponse(200, corps, 0);
+
+        assertThat(resolveur().resoudre(id)).contains(new AnnonceContact(id, statut, vendeurId));
+        assertThat(appelsAnnonces.get(0).chemin()).isEqualTo("/api/interne/annonces/" + id + "/contact");
     }
 
     @Test
@@ -211,7 +243,7 @@ class ResolveurAnnonceHttpTest {
     @Test
     void configurationIncompleteDonneUnResolveurEnEchecFerme() {
         ProprietesAnnoncesService incomplete =
-                new ProprietesAnnoncesService("http://annonces", null, "collector-messagerie", "", "annonces:contact", null, null);
+                new ProprietesAnnoncesService("http://annonces", null, "collector-messagerie", "", null, null, null);
 
         ResolveurAnnonce resolveur = new ResolutionAnnonceConfig().resolveurAnnonce(incomplete);
 

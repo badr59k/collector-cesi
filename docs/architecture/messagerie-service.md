@@ -1,6 +1,6 @@
 # Microservice de messagerie (`messagerie-service`)
 
-> **État : premier incrément, non déployable seul.** Le service se construit et se teste indépendamment (`./mvnw clean verify`). En revanche, la route interne d'`annonces-service` qu'il appelle, le client Keycloak de service, l'image Docker, la CI et les manifestes Kubernetes ne sont **pas encore livrés** (voir « Reste à intégrer »). Tant que la route interne n'existe pas, toute ouverture de conversation et tout envoi de message échouent en mode fermé (`503`).
+> **État : construit et testé, pas encore déployé.** Les deux services implémentent et testent le contrat interne et l'authentification machine à machine (`./mvnw clean verify` dans chacun). Restent à faire, dans l'incrément suivant : la configuration Keycloak réelle (décrite ci-dessous, **à créer**), les Secrets scellés, l'image Docker, la CI, les manifestes Kubernetes et le réseau. Tant que Keycloak et les variables ne sont pas configurés, toute ouverture de conversation et tout envoi de message échouent en mode fermé (`503`).
 
 ## Responsabilités
 
@@ -66,52 +66,99 @@ Les messages suivent les mêmes règles qu'avant l'extraction, validées par le 
 | Message ou pagination invalide | `400` |
 | `annonces-service` injoignable, en erreur, trop lent ou refusant le jeton de service | `503` « Service des annonces indisponible » (aucun détail technique) |
 
-## Contrat interne d'`annonces-service` (à implémenter, patch 2)
+## Contrat interne d'`annonces-service`
 
 ```http
 GET /api/interne/annonces/{id}/contact
-Authorization: Bearer <jeton de service>
+Authorization: Bearer <jeton client credentials de collector-messagerie>
 Accept: application/json
 ```
 
 | Réponse | Signification |
 |---|---|
-| `200 { "annonceId": 7, "statut": "PUBLIEE", "vendeurId": "<sub>" }` | Annonce existante, quel que soit son statut (`EN_ATTENTE`, `PUBLIEE`, `REFUSEE`). `vendeurId` vaut `null` pour une annonce historique sans vendeur |
+| `200 { "annonceId": 4, "statut": "PUBLIEE", "vendeurId": "<sub>" }` | Annonce existante, avec son statut réel (`EN_ATTENTE`, `PUBLIEE` ou `REFUSEE`). `vendeurId` vaut `null` pour une annonce historique sans propriétaire |
 | `404` | Annonce inexistante (ou supprimée) |
-| `401` / `403` | Jeton de service absent, invalide, ou sans le scope requis |
+| `401` | Jeton absent, invalide, expiré, d'un autre émetteur ou d'une autre audience |
+| `403` | Jeton valide, mais émis pour un autre client que la messagerie ou sans la permission dédiée |
 
-Règles côté `annonces-service` :
+La réponse contient exactement trois champs : jamais le titre, la description, le prix ni les photos. La messagerie reçoit le statut réel d'une annonce en attente ou refusée, mais celle-ci reste invisible sur l'API publique : `GET /api/annonces/{id}` répond toujours `404`.
 
-- **Accès.** La route est réservée à l'autorité `SCOPE_annonces:contact`, avec le même décodeur JWT que le reste de l'API (signature, `iss`, audience `collector-api`). Elle n'est **jamais** publique et n'accepte pas les jetons d'utilisateurs, qui n'ont pas ce scope.
-- **Contenu.** Ni titre, ni description, ni prix : le strict nécessaire pour décider d'une conversation.
-- **Pas de secret partagé.** Il n'y a pas d'en-tête secret partagé entre services : l'authentification repose uniquement sur le jeton Keycloak.
+**Contrat partagé.** Les exemples de `apps/backend/contrats/annonces-contact/` sont vérifiés des deux côtés :
 
-Côté messagerie (`ResolveurAnnonceHttp`), seuls `200` cohérent (même `annonceId`, statut connu) et `404` sont acceptés. Tout le reste est un **échec fermé** (`503`) : autre statut, corps invalide, délai dépassé (2 s de connexion, 3 s de réponse), jeton de service impossible à obtenir.
+- `AnnonceInterneControllerTest` vérifie que la réponse d'`annonces-service` leur est strictement identique ;
+- `ResolveurAnnonceHttpTest` vérifie que `messagerie-service` les interprète correctement.
 
-## Authentification machine à machine (Keycloak)
+Côté messagerie, seuls deux cas sont acceptés : un `200` cohérent (même `annonceId`, statut connu) et un `404`. Tout le reste est un **échec fermé** (`503`) : autre code HTTP, corps invalide, délai dépassé, jeton de service impossible à obtenir.
 
-Configuration à créer dans le realm `collector` (patch 2, ou manuellement) :
+### Contrôle d'accès (`AccesInterneMessagerie`)
 
-1. **Client scope `annonces:contact`** (protocole `openid-connect`, type *Optional*), avec :
-   - un mapper *Audience* ajoutant `collector-api` au jeton d'accès, pour qu'`annonces-service` accepte l'audience ;
-   - l'option *Include in token scope* activée, pour que le scope apparaisse dans le claim `scope`.
-2. **Client confidentiel `collector-messagerie`** :
-   - *Client authentication* : activé (client confidentiel) ;
-   - *Service accounts roles* : activé (client credentials) ;
-   - *Standard flow*, *Direct access grants* et *Implicit flow* : désactivés ;
-   - client scope `annonces:contact` affecté en *Optional* : il n'est présent que si le service le demande, ce que fait `messagerie-service` ;
-   - aucun rôle realm `BUYER`, `SELLER` ou `ADMIN` affecté au compte de service.
-3. **Secret du client**, transmis à `messagerie-service` par un Secret Kubernetes scellé (Sealed Secrets), jamais dans Git en clair :
+Le jeton passe d'abord par la validation commune à toute l'API : signature (JWKS de Keycloak), `iss`, expiration, audience `collector-api` et `sub`. La route exige ensuite deux conditions **réunies** :
 
-| Variable | Rôle | Exemple local |
+1. **Le client technique.** `azp` **et** `client_id` doivent valoir `collector.interne.messagerie.client-id`. Keycloak 26 n'ajoute `client_id` qu'aux jetons obtenus en *client credentials* : ce claim vient du scope `service_account`, alimenté par une note que seule cette grant pose. Sont donc refusés :
+   - un utilisateur de l'application web, même `ADMIN` (`azp` = `collector-frontend`) ;
+   - un utilisateur qui se connecterait via le client de la messagerie (pas de `client_id`).
+2. **La permission dédiée.** Le rôle client `contact-annonces` doit figurer dans `resource_access.collector-api.roles`. Ni un rôle realm (`BUYER`, `SELLER`, `ADMIN`) ni un scope ne donne accès.
+
+Les autres garanties :
+
+- **Échec fermé.** Si `collector.interne.messagerie.client-id` est absent (valeur par défaut), la route refuse tout, y compris un jeton technique complet. Un avertissement est journalisé au démarrage.
+- **Aucun accès navigateur.** Les routes `/api/interne/**` ont une configuration CORS vide : aucune origine n'est autorisée, pas même celles de l'API publique.
+- **Aucun secret partagé.** Il n'y a pas d'en-tête secret entre services, et le jeton de l'acheteur n'est jamais retransmis : la messagerie utilise ses propres identifiants.
+
+| Variable (`annonces-service`) | Rôle | Valeur attendue |
+|---|---|---|
+| `INTERNE_MESSAGERIE_CLIENT_ID` | Client technique autorisé ; vide = route fermée | `collector-messagerie` |
+| `KEYCLOAK_AUDIENCE` | Audience de l'API et client qui porte le rôle (variable déjà existante) | `collector-api` |
+| `INTERNE_MESSAGERIE_ROLE` | Rôle client exigé | `contact-annonces` (par défaut) |
+
+## Configuration Keycloak à créer (realm `collector`)
+
+L'export du realm n'est pas versionné dans le dépôt. Il faut donc vérifier chaque élément dans la console d'administration (Keycloak 26.8), **sans présumer qu'il existe**.
+
+1. **Client de ressource `collector-api`.** Il porte la permission et donne son nom à l'audience.
+   - S'il n'existe pas : *Clients* > *Create client*, *Client ID* `collector-api`. Désactiver *Client authentication* et tous les flux (*Standard flow*, *Direct access grants*, *Implicit*, *Service accounts*) : personne ne s'y connecte.
+   - Onglet *Roles* > *Create role* : `contact-annonces`, avec la description « Résolution interne des annonces par la messagerie ».
+2. **Client technique `collector-messagerie`.** *Clients* > *Create client*, *Client ID* `collector-messagerie`, puis :
+   - *Client authentication* : **activé** (client confidentiel).
+   - *Service accounts roles* : **activé**. Keycloak affecte alors automatiquement le scope `service_account`, qui ajoute le claim `client_id`.
+   - *Standard flow*, *Direct access grants*, *Implicit flow*, *OAuth 2.0 Device* : **désactivés**.
+   - Onglet *Service accounts roles* > *Assign role* > filtre *Client roles* : assigner `collector-api` → `contact-annonces`, et aucun rôle realm (`BUYER`, `SELLER`, `ADMIN`).
+   - Onglet *Client scopes* > `collector-messagerie-dedicated` > *Scope* : désactiver *Full scope allowed*, puis ajouter le rôle client `collector-api` → `contact-annonces`. Le jeton ne contient alors que cette permission.
+   - Onglet *Credentials* : récupérer le secret. Il sera transmis par un Secret scellé (incrément suivant), jamais dans Git ni dans un journal.
+   - Ne jamais attribuer `contact-annonces` à un utilisateur, à un groupe ni à un rôle composite.
+3. **Audience.** L'audience `collector-api` est ajoutée automatiquement : le mapper *audience resolve* du scope par défaut `roles` place dans `aud` tout client dont un rôle figure dans le jeton. Vérifier que `roles` est bien un scope *Default* de `collector-messagerie`.
+4. **Vérification du jeton émis.** Garder le secret dans une variable d'environnement, jamais en clair dans l'historique :
+
+   ```bash
+   curl -s -u "collector-messagerie:${MESSAGERIE_CLIENT_SECRET}" \
+     -d grant_type=client_credentials \
+     http://localhost:8084/realms/collector/protocol/openid-connect/token
+   ```
+
+   La charge utile de l'`access_token` (partie centrale, décodée en Base64) doit contenir :
+
+   ```json
+   {
+     "iss": "http://localhost:8084/realms/collector",
+     "aud": "collector-api",
+     "azp": "collector-messagerie",
+     "client_id": "collector-messagerie",
+     "preferred_username": "service-account-collector-messagerie",
+     "resource_access": { "collector-api": { "roles": ["contact-annonces"] } }
+   }
+   ```
+
+   Vérifier aussi qu'un jeton **d'utilisateur** (client `collector-frontend`) ne contient ni `client_id`, ni le rôle `contact-annonces` sous `resource_access.collector-api`.
+
+| Variable (`messagerie-service`) | Rôle | Exemple |
 |---|---|---|
 | `ANNONCES_SERVICE_URL` | Adresse interne d'`annonces-service` | `http://annonces-service.collector.svc.cluster.local:8080` |
-| `ANNONCES_SERVICE_TOKEN_URI` | Point d'obtention de jeton de Keycloak, joignable depuis le Pod | `http://keycloak…/realms/collector/protocol/openid-connect/token` |
-| `MESSAGERIE_CLIENT_ID` | Client de service | `collector-messagerie` |
+| `ANNONCES_SERVICE_TOKEN_URI` | Adresse d'émission des jetons de Keycloak, joignable depuis le Pod | `http://keycloak…/realms/collector/protocol/openid-connect/token` |
+| `MESSAGERIE_CLIENT_ID` | Client technique | `collector-messagerie` |
 | `MESSAGERIE_CLIENT_SECRET` | Secret du client (Secret scellé) | — |
-| `ANNONCES_SERVICE_SCOPE` | Scope demandé | `annonces:contact` (par défaut) |
+| `ANNONCES_SERVICE_SCOPE` | Scope à demander, **vide par défaut** car aucun n'est nécessaire. S'il est renseigné, il doit exister dans Keycloak, sinon chaque demande de jeton échoue (`invalid_scope`) | — |
 
-Le jeton de service est mis en cache et renouvelé à expiration. Il est commun à toutes les requêtes, sans lien avec l'utilisateur. Si l'une des variables manque, le service démarre quand même, mais la résolution échoue en mode fermé (`ResolveurAnnonceIndisponible`) et un avertissement est journalisé.
+Le jeton de service est mis en cache et renouvelé à son expiration. Il est commun à toutes les requêtes et n'est lié à aucun utilisateur. Si une variable obligatoire manque, la résolution échoue en mode fermé (`ResolveurAnnonceIndisponible`).
 
 ## Cycle de vie des annonces sans clé étrangère
 
@@ -139,16 +186,13 @@ Les garanties de la version monolithique sont conservées, et testées sur Postg
 - **Ouverture.** Elle passe par `INSERT … ON CONFLICT (annonce_id, acheteur_id) DO NOTHING` : des ouvertures simultanées, sur une ou plusieurs instances, aboutissent à une seule conversation, sans erreur.
 - **Envoi.** La conversation est verrouillée (`FOR UPDATE`) pendant l'enregistrement : les messages d'une conversation sont enregistrés l'un après l'autre et leurs dates ne reculent jamais.
 
-## Reste à intégrer (patch 2)
+## Reste à intégrer (incrément suivant)
 
-1. **Route interne dans `annonces-service`.** Ajouter `GET /api/interne/annonces/{id}/contact`, avec la règle `hasAuthority("SCOPE_annonces:contact")` dans `SecurityConfig`, et ses tests (jeton utilisateur refusé, scope absent refusé, 404, statuts).
-2. **Keycloak.** Créer le client `collector-messagerie` et le scope `annonces:contact` dans l'export du realm, puis vérifier qu'un jeton utilisateur ne porte jamais ce scope.
-3. **Infrastructure de déploiement.** Ajouter :
-   - le `Dockerfile` ;
-   - la matrice CI (tests, Hadolint, Trivy, signature Cosign) ;
-   - les manifestes Kubernetes : Deployment, Service, NetworkPolicy n'autorisant que les appels du frontend vers la messagerie et de la messagerie vers `annonces-service` ;
-   - la base et le compte PostgreSQL dédiés ;
-   - les Secrets scellés de la base et du client Keycloak ;
-   - les sondes de santé.
-4. **Branche `feat/messagerie-backend`.** Ne pas la fusionner telle quelle : sa migration V4 créerait des tables de messagerie dans la base des annonces.
-5. **Frontend.** Brancher la page Messagerie sur ce service (adresse distincte d'`annonces-service`).
+1. **Keycloak réel.** Créer les clients et le rôle décrits ci-dessus, puis vérifier les claims émis.
+2. **Secrets.** Créer par Secret scellé le secret de `collector-messagerie` pour `messagerie-service`, et renseigner `INTERNE_MESSAGERIE_CLIENT_ID` pour `annonces-service`.
+3. **Image et CI.** Ajouter le `Dockerfile` et la matrice CI : tests, Hadolint, Trivy, signature Cosign.
+4. **Kubernetes.** Ajouter le Deployment, le Service, les sondes de santé, la base et le compte PostgreSQL dédiés, et une NetworkPolicy qui n'autorise que deux flux :
+   - du frontend vers la messagerie ;
+   - de la messagerie vers `annonces-service`.
+5. **Branche `feat/messagerie-backend`.** Ne pas la fusionner telle quelle : sa migration V4 créerait des tables de messagerie dans la base des annonces.
+6. **Frontend.** Brancher la page Messagerie sur ce service, à une adresse distincte de celle d'`annonces-service`.

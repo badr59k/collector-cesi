@@ -12,7 +12,7 @@ import java.time.Duration;
  * @param tokenUri       point d'obtention de jeton de Keycloak
  * @param clientId       client Keycloak confidentiel dedie a la messagerie
  * @param clientSecret   secret de ce client (Secret Kubernetes, jamais dans Git)
- * @param scope          scope exige par la route interne d'annonces-service
+ * @param scope          scope a demander a Keycloak ; facultatif (la permission est un role client)
  * @param delaiConnexion delai maximal d'etablissement d'une connexion
  * @param delaiReponse   delai maximal d'attente d'une reponse
  */
@@ -25,10 +25,10 @@ public record ProprietesAnnoncesService(String url, String tokenUri, String clie
         delaiReponse = delaiReponse == null ? Duration.ofSeconds(3) : delaiReponse;
     }
 
-    /** Vrai si toutes les valeurs necessaires a un appel authentifie sont presentes. */
+    /** Vrai si toutes les valeurs necessaires a un appel authentifie sont presentes (le scope est facultatif). */
     public boolean complete() {
         return StringUtils.hasText(url) && StringUtils.hasText(tokenUri) && StringUtils.hasText(clientId)
-                && StringUtils.hasText(clientSecret) && StringUtils.hasText(scope);
+                && StringUtils.hasText(clientSecret);
     }
 
     /** Le secret n'apparait jamais dans les journaux. */

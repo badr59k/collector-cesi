@@ -1,9 +1,12 @@
 package com.collector.annonces_service.config;
 
+import com.collector.annonces_service.security.AccesInterneMessagerie;
 import com.collector.annonces_service.security.KeycloakRealmRoleConverter;
+import com.collector.annonces_service.security.ProprietesAccesInterne;
 import com.collector.annonces_service.security.RoleCollector;
 import jakarta.servlet.DispatcherType;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpHeaders;
@@ -45,6 +48,7 @@ import java.util.List;
  * placee avant {@code anyRequest().denyAll()}.
  */
 @Configuration
+@EnableConfigurationProperties(ProprietesAccesInterne.class)
 public class SecurityConfig {
 
     /** Consultation publique des annonces : le catalogue ne demande pas de compte. */
@@ -64,6 +68,12 @@ public class SecurityConfig {
         "/api/admin/annonces/{id:[0-9]{1,18}}/approuver",
         "/api/admin/annonces/{id:[0-9]{1,18}}/refuser"
     };
+
+    /**
+     * Contrat interne reserve a messagerie-service (voir AccesInterneMessagerie). Jamais public,
+     * jamais accessible a un jeton d'utilisateur, sans configuration CORS.
+     */
+    static final String CONTACT_INTERNE = "/api/interne/annonces/{id:[0-9]{1,18}}/contact";
 
     static final String[] ANNONCES_PUBLIQUES = {
         "/api/annonces",
@@ -110,6 +120,12 @@ public class SecurityConfig {
      *
      * <p>Le nom du bean est impose : Spring Security le recherche sous {@code corsConfigurationSource}.
      */
+    /** Autorisation de la route interne ; refuse tout si collector.interne.messagerie.* est incomplet. */
+    @Bean
+    AccesInterneMessagerie accesInterneMessagerie(ProprietesAccesInterne proprietes) {
+        return new AccesInterneMessagerie(proprietes);
+    }
+
     @Bean
     CorsConfigurationSource corsConfigurationSource(
             @Value("${collector.cors.allowed-origins}") String[] originesAutorisees) {
@@ -130,17 +146,24 @@ public class SecurityConfig {
         cors.setMaxAge(Duration.ofHours(1));
 
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
+        // Routes internes : configuration vide, enregistree en premier (premiere correspondance
+        // retenue). Aucune origine n'est autorisee : un navigateur ne peut jamais les appeler.
+        source.registerCorsConfiguration("/api/interne/**", new CorsConfiguration());
         source.registerCorsConfiguration("/api/**", cors);
         return source;
     }
 
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http,
-            JwtAuthenticationConverter jwtAuthenticationConverter) throws Exception {
+            JwtAuthenticationConverter jwtAuthenticationConverter,
+            AccesInterneMessagerie accesInterneMessagerie) throws Exception {
         http
             // Utilise le bean corsConfigurationSource ci-dessus.
             .cors(Customizer.withDefaults())
             .authorizeHttpRequests(auth -> auth
+                // Route interne : jeton machine a machine de messagerie-service uniquement
+                // (client technique ET role client dedie). 401 sans jeton valide, 403 sinon.
+                .requestMatchers(HttpMethod.GET, CONTACT_INTERNE).access(accesInterneMessagerie)
                 .requestMatchers(HttpMethod.GET, ANNONCES_PUBLIQUES).permitAll()
                 .requestMatchers(HttpMethod.GET, SONDES_SANTE).permitAll()
                 // Creation d'annonce : vendeurs et administrateurs uniquement (401 sinon 403).

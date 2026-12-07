@@ -23,6 +23,7 @@ import org.springframework.security.oauth2.client.registration.InMemoryClientReg
 import org.springframework.security.oauth2.client.web.client.OAuth2ClientHttpRequestInterceptor;
 import org.springframework.security.oauth2.core.AuthorizationGrantType;
 import org.springframework.security.oauth2.core.http.converter.OAuth2AccessTokenResponseHttpMessageConverter;
+import org.springframework.util.StringUtils;
 import org.springframework.web.client.RestClient;
 
 import java.net.http.HttpClient;
@@ -31,7 +32,8 @@ import java.net.http.HttpClient;
  * Resolution des annonces : adaptateur HTTP authentifie vers annonces-service, ou echec ferme.
  *
  * <p>Authentification machine a machine : jeton Keycloak obtenu en client credentials par le client
- * confidentiel de la messagerie, avec un scope dedie. Le jeton est mis en cache et renouvele a
+ * confidentiel de la messagerie. annonces-service exige l'identite de ce client (azp, client_id) et
+ * le role client dedie (resource_access), affecte au compte de service dans Keycloak. Le jeton est mis en cache et renouvele a
  * expiration ; il est le meme pour toutes les requetes (principal technique unique), et n'a aucun
  * lien avec le jeton de l'utilisateur, qui n'est jamais transmis.
  *
@@ -74,13 +76,17 @@ public class ResolutionAnnonceConfig {
 
     /** Jetons client credentials, obtenus aupres de Keycloak avec les memes delais bornes. */
     static OAuth2AuthorizedClientManager gestionnaireJetons(ProprietesAnnoncesService proprietes) {
-        ClientRegistration enregistrement = ClientRegistration.withRegistrationId(ENREGISTREMENT)
+        ClientRegistration.Builder construction = ClientRegistration.withRegistrationId(ENREGISTREMENT)
                 .clientId(proprietes.clientId())
                 .clientSecret(proprietes.clientSecret())
                 .authorizationGrantType(AuthorizationGrantType.CLIENT_CREDENTIALS)
-                .tokenUri(proprietes.tokenUri())
-                .scope(proprietes.scope())
-                .build();
+                .tokenUri(proprietes.tokenUri());
+        // La permission est un role client affecte au compte de service : aucun scope n'est requis.
+        // Un scope n'est demande que s'il est configure (et doit alors exister dans Keycloak).
+        if (StringUtils.hasText(proprietes.scope())) {
+            construction.scope(proprietes.scope());
+        }
+        ClientRegistration enregistrement = construction.build();
         ClientRegistrationRepository enregistrements = new InMemoryClientRegistrationRepository(enregistrement);
 
         RestClientClientCredentialsTokenResponseClient clientJeton = new RestClientClientCredentialsTokenResponseClient();
