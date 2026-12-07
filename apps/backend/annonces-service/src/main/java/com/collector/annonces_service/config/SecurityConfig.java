@@ -51,6 +51,11 @@ public class SecurityConfig {
     /** Une annonce precise : identifiant numerique uniquement, meme motif que AnnonceController. */
     static final String ANNONCE_PAR_ID = "/api/annonces/{id:[0-9]{1,18}}";
 
+    /** Photos d'une annonce et contenu d'une photo ; memes chemins que PhotoAnnonceController. */
+    static final String PHOTOS_ANNONCE = ANNONCE_PAR_ID + "/photos";
+    static final String PHOTO_ANNONCE = PHOTOS_ANNONCE + "/{photoId:[0-9]{1,18}}";
+    static final String CONTENU_PHOTO = PHOTO_ANNONCE + "/contenu";
+
     /** Annonces du vendeur connecte ; meme chemin que AnnonceController#listerMesAnnonces. */
     static final String MES_ANNONCES = "/api/annonces/mes-annonces";
 
@@ -149,6 +154,14 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.PUT, ANNONCE_PAR_ID)
                     .hasAnyRole(RoleCollector.SELLER.name(), RoleCollector.ADMIN.name())
                 .requestMatchers(HttpMethod.DELETE, ANNONCE_PAR_ID)
+                    .hasAnyRole(RoleCollector.SELLER.name(), RoleCollector.ADMIN.name())
+                // Photos : lecture ouverte, avec ou sans jeton ; le service n'autorise que les photos
+                // d'une annonce publiee, ou celles visibles par le proprietaire / le moderateur.
+                .requestMatchers(HttpMethod.GET, PHOTOS_ANNONCE, CONTENU_PHOTO).permitAll()
+                // Ajout et suppression : vendeurs et administrateurs, puis propriete verifiee (claim "sub").
+                .requestMatchers(HttpMethod.POST, PHOTOS_ANNONCE)
+                    .hasAnyRole(RoleCollector.SELLER.name(), RoleCollector.ADMIN.name())
+                .requestMatchers(HttpMethod.DELETE, PHOTO_ANNONCE)
                     .hasAnyRole(RoleCollector.SELLER.name(), RoleCollector.ADMIN.name())
                 // Moderation : administrateurs uniquement (401 sans jeton, 403 sans role ADMIN).
                 // Un administrateur ne peut pas moderer sa propre annonce (verifie par le service).

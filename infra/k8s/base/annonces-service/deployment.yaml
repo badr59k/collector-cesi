@@ -52,6 +52,29 @@ spec:
                   name: postgres-credentials
                   key: POSTGRES_PASSWORD
 
+            # Photos des annonces : stockage S3 interne (MinIO), bucket prive.
+            - name: PHOTOS_S3_ENDPOINT
+              value: http://minio.collector.svc.cluster.local:9000
+            - name: PHOTOS_S3_BUCKET
+              value: collector-annonces-photos
+
+            # Compte technique dedie, limite au bucket (jamais l'administrateur MinIO).
+            # Secret facultatif : tant qu'il n'existe pas, le backend demarre normalement
+            # et seules les routes photos repondent 503 (voir docs/architecture/minio.md).
+            - name: PHOTOS_S3_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: annonces-photos-s3
+                  key: PHOTOS_S3_ACCESS_KEY
+                  optional: true
+
+            - name: PHOTOS_S3_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: annonces-photos-s3
+                  key: PHOTOS_S3_SECRET_KEY
+                  optional: true
+
             # Expose les endpoints de santé Kubernetes.
             - name: MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED
               value: "true"
