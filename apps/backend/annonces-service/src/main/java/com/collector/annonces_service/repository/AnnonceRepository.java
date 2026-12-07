@@ -1,7 +1,9 @@
 package com.collector.annonces_service.repository;
 
 import com.collector.annonces_service.model.Annonce;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -34,6 +36,15 @@ public interface AnnonceRepository extends JpaRepository<Annonce, Long> {
      * AnnonceService refuse un identifiant vide avant tout appel.
      */
     List<Annonce> findByVendeurIdOrderByIdDesc(String vendeurId);
+
+    /**
+     * Annonce du vendeur, verrouillee jusqu'a la fin de la transaction (SELECT ... FOR UPDATE).
+     * Serialise les ajouts et suppressions de photos d'une meme annonce entre toutes les
+     * instances du backend, ainsi qu'avec les decisions de moderation.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT a FROM Annonce a WHERE a.id = :id AND a.vendeurId = :vendeurId")
+    Optional<Annonce> verrouillerAnnonceDuVendeur(@Param("id") Long id, @Param("vendeurId") String vendeurId);
 
     /**
      * Decision de moderation atomique : un seul UPDATE conditionnel, sans lecture prealable.

@@ -2,7 +2,7 @@
 
 ## Rôle
 
-MinIO fournit un stockage objet compatible S3 dans le cluster Kubernetes local. Il accueillera les futures photos des annonces. Ce premier incrément ne concerne que l'infrastructure : ni le backend ni le frontend ne l'utilisent encore.
+MinIO fournit un stockage objet compatible S3 dans le cluster Kubernetes local. Il stocke les photos des annonces, lues et écrites uniquement par le backend `annonces-service` avec un compte technique dédié (voir [Photos des annonces](photos-annonces.md)). Le frontend n'y accède jamais directement.
 
 | Élément | Choix |
 |---|---|
@@ -12,10 +12,11 @@ MinIO fournit un stockage objet compatible S3 dans le cluster Kubernetes local. 
 | Accès réseau | Service interne `minio:9000` (API S3), aucun Ingress, NodePort ni LoadBalancer |
 | Console web | Désactivée (`MINIO_BROWSER=off`) |
 | Bucket | `collector-annonces-photos`, privé, créé par le Job `minio-bucket-photos` (hook `PostSync`) |
-| Identifiants | Secret `minio-credentials`, chiffré avec Sealed Secrets |
+| Identifiants | Secret `minio-credentials` (administrateur, jamais utilisé par le backend), chiffré avec Sealed Secrets |
+| Compte du backend | Utilisateur MinIO dédié, politique `annonces-photos`, Secret scellé `annonces-photos-s3` |
 | Admission | Politique Kyverno `verify-minio-images` : signature Cosign Chainguard obligatoire |
 
-Adresse interne pour le futur backend : `http://minio.collector.svc.cluster.local:9000`.
+Adresse interne utilisée par le backend : `http://minio.collector.svc.cluster.local:9000`.
 
 ## Choix de l'image et limites
 
@@ -209,8 +210,83 @@ Hors Argo CD, un `kubectl apply` ne peut pas modifier un Job existant (champ `te
 - La NetworkPolicy `minio-acces-restreint` n'autorise sur le port 9000 que le backend (`app: annonces-service`) et le Job du bucket. Son application dépend du plugin réseau (CNI) du cluster : vérifier qu'il prend en charge les NetworkPolicies avant d'en faire une garantie.
 - Conteneurs non root (`65532`), profil seccomp `RuntimeDefault`, aucune élévation de privilèges, toutes les capacités Linux retirées, système de fichiers racine en lecture seule, ressources limitées et jeton d'API Kubernetes non monté.
 
+## Compte technique du backend
+
+Le backend n'utilise jamais `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD`. Il se connecte avec un utilisateur MinIO dédié, dont la politique `infra/minio/politique-annonces-photos.json` n'autorise que trois actions sur les objets du préfixe `annonces/` du bucket : `s3:GetObject`, `s3:PutObject` et `s3:DeleteObject`. Ce compte ne peut ni lister les buckets, ni créer ou supprimer un bucket, ni lire un autre bucket, ni modifier une politique.
+
+Tant que ce compte n'existe pas, rien n'est cassé : les variables `PHOTOS_S3_ACCESS_KEY` et `PHOTOS_S3_SECRET_KEY` du Deployment viennent d'un Secret **facultatif**. Le backend démarre, toutes les autres routes fonctionnent, et seules les routes photos répondent `503`.
+
+### Prérequis
+
+- Les prérequis de l'étape 2 (cluster démarré, contrôleur Sealed Secrets, `kubeseal`, `openssl`).
+- Le client `mc` sur le poste, et MinIO joignable par port-forward :
+
+  ```bash
+  kubectl port-forward -n collector svc/minio 9000:9000
+  ```
+
+### Procédure
+
+Dans un autre terminal, à la racine du dépôt :
+
+```bash
+# 1. Session administrateur temporaire (identifiants lus dans le cluster, jamais affichés).
+export MC_HOST_collector="http://$(kubectl get secret minio-credentials -n collector -o jsonpath='{.data.MINIO_ROOT_USER}' | base64 -d):$(kubectl get secret minio-credentials -n collector -o jsonpath='{.data.MINIO_ROOT_PASSWORD}' | base64 -d)@localhost:9000"
+
+# 2. Identifiants du compte technique (hexadécimaux, générés localement).
+PHOTOS_S3_ACCESS_KEY="annonces$(openssl rand -hex 6)"
+PHOTOS_S3_SECRET_KEY="$(openssl rand -hex 32)"
+
+# 3. Politique minimale, utilisateur, rattachement. Les clés passent par l'entrée standard
+#    de mc et n'apparaissent pas dans la liste des processus.
+mc admin policy create collector annonces-photos infra/minio/politique-annonces-photos.json
+printf '%s
+%s
+' "$PHOTOS_S3_ACCESS_KEY" "$PHOTOS_S3_SECRET_KEY" | mc admin user add collector
+mc admin policy attach collector annonces-photos --user "$PHOTOS_S3_ACCESS_KEY"
+
+# 4. Chiffrement pour le backend (adapter --controller-name et --controller-namespace).
+kubectl create secret generic annonces-photos-s3 \
+  --namespace collector \
+  --from-literal=PHOTOS_S3_ACCESS_KEY="$PHOTOS_S3_ACCESS_KEY" \
+  --from-literal=PHOTOS_S3_SECRET_KEY="$PHOTOS_S3_SECRET_KEY" \
+  --dry-run=client -o yaml \
+| kubeseal \
+  --controller-name sealed-secrets-controller \
+  --controller-namespace kube-system \
+  --format yaml \
+> infra/k8s/base/annonces-service/sealed-secret-photos.yaml
+```
+
+### Vérification des droits
+
+Toujours avec le port-forward :
+
+```bash
+export MC_HOST_photos="http://$PHOTOS_S3_ACCESS_KEY:$PHOTOS_S3_SECRET_KEY@localhost:9000"
+echo test > /tmp/essai-photos.txt
+mc cp /tmp/essai-photos.txt photos/collector-annonces-photos/annonces/essai.txt   # autorisé
+mc cat photos/collector-annonces-photos/annonces/essai.txt                         # autorisé
+mc rm photos/collector-annonces-photos/annonces/essai.txt                          # autorisé
+mc ls photos                                          # refusé : Access Denied
+mc cp /tmp/essai-photos.txt photos/collector-annonces-photos/autre.txt             # refusé : hors annonces/
+mc admin user list photos                             # refusé
+rm /tmp/essai-photos.txt
+unset MC_HOST_photos MC_HOST_collector PHOTOS_S3_ACCESS_KEY PHOTOS_S3_SECRET_KEY
+```
+
+Puis, **seulement après** la création réelle du fichier, l'ajouter à `infra/k8s/base/kustomization.yaml` (après `annonces-service/service.yaml`) :
+
+```yaml
+  - annonces-service/sealed-secret-photos.yaml
+```
+
+Contrôles avant le commit, comme pour `minio-credentials` : `kind: SealedSecret`, nom `annonces-photos-s3`, namespace `collector`, valeurs chiffrées uniquement, `git status --short` sans Secret en clair. Les valeurs chiffrées peuvent déclencher la règle Gitleaks `generic-api-key`, comme pour `minio-credentials` : après vérification, ajouter l'empreinte signalée (`<commit>:infra/k8s/base/annonces-service/sealed-secret-photos.yaml:generic-api-key:<ligne>`) dans `.gitleaksignore`. Après fusion, Argo CD crée le Secret et redémarre les Pods du backend, qui activent alors le stockage (journal « Stockage des photos active »).
+
+Pour révoquer le compte : `mc admin user disable collector <access-key>` (ou `remove`), puis générer de nouveaux identifiants et un nouveau Secret scellé.
+
 ## Limites et prochaines étapes
 
 - Une seule instance, sans haute disponibilité ni sauvegarde automatique du volume.
 - Trafic HTTP non chiffré à l'intérieur du cluster local.
-- Le Job utilise les identifiants administrateur. Avant de connecter le backend, créer un utilisateur MinIO dédié, limité au bucket `collector-annonces-photos`, et le fournir au backend par un second Secret scellé.
+- Le Job du bucket utilise les identifiants administrateur ; le backend utilise son compte technique dédié.

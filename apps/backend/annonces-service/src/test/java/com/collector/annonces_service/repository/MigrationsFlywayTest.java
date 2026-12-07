@@ -17,6 +17,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Migrations Flyway appliquees a des donnees existantes, dans des schemas dedies du
@@ -42,7 +43,8 @@ class MigrationsFlywayTest {
 
         int executees = flyway(schema).load().migrate().migrationsExecuted;
 
-        assertThat(executees).isEqualTo(1);
+        // V2 et V3 (photos) s'appliquent sur la base existante.
+        assertThat(executees).isEqualTo(2);
         assertThat(lire("SELECT titre || '|' || statut || '|' || prix || '|' || COALESCE(vendeur_id, 'NULL') "
                 + "FROM " + schema + ".annonce")).isEqualTo("Ancienne annonce|PUBLIEE|50.00|NULL");
         // Rejouer les migrations ne change rien.
@@ -62,9 +64,44 @@ class MigrationsFlywayTest {
         int executees = flyway(schema).baselineOnMigrate(true).baselineVersion("0").load()
                 .migrate().migrationsExecuted;
 
-        assertThat(executees).isEqualTo(2);
+        assertThat(executees).isEqualTo(3);
         assertThat(lire("SELECT titre || '|' || prix || '|' || COALESCE(vendeur_id, 'NULL') FROM "
                 + schema + ".annonce")).isEqualTo("Annonce manuelle|75.50|NULL");
+    }
+
+    @Test
+    void v3ContraintesDesPhotosEtPlanificationDesObjetsASupprimer() throws SQLException {
+        String schema = "photos_v3";
+        flyway(schema).load().migrate();
+        executer("INSERT INTO " + schema + ".annonce (id, titre, description, prix, statut, vendeur_id) "
+                + "VALUES (1, 'Annonce', 'Avec photos', 10.00, 'PUBLIEE', 'vendeur')");
+        String photo = "INSERT INTO " + schema + ".photo_annonce "
+                + "(annonce_id, cle_objet, type_mime, taille, largeur, hauteur, ordre) VALUES ";
+        executer(photo + "(1, 'annonces/1/a.png', 'image/png', 10, 1, 1, 1), "
+                + "(1, 'annonces/1/b.png', 'image/png', 10, 1, 1, 2)");
+
+        // Au plus 5 positions, une seule photo par position, formats et taille bornes.
+        assertThatThrownBy(() -> executer(photo + "(1, 'annonces/1/c.png', 'image/png', 10, 1, 1, 6)"))
+                .isInstanceOf(SQLException.class);
+        assertThatThrownBy(() -> executer(photo + "(1, 'annonces/1/c.png', 'image/png', 10, 1, 1, 1)"))
+                .isInstanceOf(SQLException.class);
+        assertThatThrownBy(() -> executer(photo + "(1, 'annonces/1/c.gif', 'image/gif', 10, 1, 1, 3)"))
+                .isInstanceOf(SQLException.class);
+        assertThatThrownBy(() -> executer(photo + "(1, 'annonces/1/c.png', 'image/png', 5242881, 1, 1, 3)"))
+                .isInstanceOf(SQLException.class);
+        assertThatThrownBy(() -> executer(photo + "(1, 'annonces/1/a.png', 'image/png', 10, 1, 1, 3)"))
+                .isInstanceOf(SQLException.class);
+
+        // Suppression directe : l'objet est planifie dans la meme transaction.
+        executer("DELETE FROM " + schema + ".photo_annonce WHERE cle_objet = 'annonces/1/a.png'");
+        assertThat(lire("SELECT string_agg(cle_objet, ',') FROM " + schema + ".objet_stockage_a_supprimer"))
+                .isEqualTo("annonces/1/a.png");
+
+        // Suppression de l'annonce : cascade sur les photos, chaque objet est planifie.
+        executer("DELETE FROM " + schema + ".annonce WHERE id = 1");
+        assertThat(lire("SELECT count(*) FROM " + schema + ".photo_annonce")).isEqualTo("0");
+        assertThat(lire("SELECT string_agg(cle_objet, ',' ORDER BY cle_objet) FROM " + schema
+                + ".objet_stockage_a_supprimer")).isEqualTo("annonces/1/a.png,annonces/1/b.png");
     }
 
     private FluentConfiguration flyway(String schema) {

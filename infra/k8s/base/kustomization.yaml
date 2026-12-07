@@ -5,6 +5,7 @@ resources:
   - namespace.yaml
   - annonces-service/deployment.yaml
   - annonces-service/service.yaml
+  - annonces-service/sealed-secret-photos.yaml
   - frontend/deployment.yaml
   - frontend/service.yaml
   - postgres/service.yaml
