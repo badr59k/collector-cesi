@@ -65,6 +65,11 @@ public class SecurityConfig {
         "/api/admin/annonces/{id:[0-9]{1,18}}/refuser"
     };
 
+    /** Messagerie ; memes chemins que ConversationController (identifiants numeriques uniquement). */
+    static final String CONVERSATIONS = "/api/conversations";
+    static final String CONVERSATION_PAR_ID = CONVERSATIONS + "/{id:[0-9]{1,18}}";
+    static final String MESSAGES_CONVERSATION = CONVERSATION_PAR_ID + "/messages";
+
     static final String[] ANNONCES_PUBLIQUES = {
         "/api/annonces",
         "/api/annonces/bonjour",
@@ -169,6 +174,15 @@ public class SecurityConfig {
                     .hasRole(RoleCollector.ADMIN.name())
                 .requestMatchers(HttpMethod.POST, MODERATION_ANNONCE)
                     .hasRole(RoleCollector.ADMIN.name())
+                // Messagerie : JWT obligatoire sur toutes les routes. Seul un acheteur ouvre une
+                // conversation ; acheteurs, vendeurs et administrateurs (qui peuvent etre vendeurs
+                // d'une annonce) lisent et ecrivent, apres controle d'appartenance par le service.
+                .requestMatchers(HttpMethod.POST, CONVERSATIONS)
+                    .hasRole(RoleCollector.BUYER.name())
+                .requestMatchers(HttpMethod.GET, CONVERSATIONS, CONVERSATION_PAR_ID, MESSAGES_CONVERSATION)
+                    .hasAnyRole(RoleCollector.BUYER.name(), RoleCollector.SELLER.name(), RoleCollector.ADMIN.name())
+                .requestMatchers(HttpMethod.POST, MESSAGES_CONVERSATION)
+                    .hasAnyRole(RoleCollector.BUYER.name(), RoleCollector.SELLER.name(), RoleCollector.ADMIN.name())
                 // Laisse Spring rendre la page d'erreur d'une requete deja autorisee.
                 .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                 // Refus par defaut de tout ce qui n'est pas explicitement autorise.

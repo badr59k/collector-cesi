@@ -46,11 +46,12 @@ Les ressources applicatives sont dans `infra/k8s/base/`, les politiques d'admiss
 - Les images applicatives sont utilisées par digest SHA-256 et signées en mode Cosign keyless.
 - Le pipeline applique des contrôles avant la publication ; Kyverno ajoute une vérification d'admission.
 - La partie frontend utilise encore des règles métier et données de démonstration. Les validations de sécurité et les autorisations doivent être implémentées côté backend.
-- L'intégration Keycloak, la messagerie persistante, les paiements et le stockage durable des photos restent à développer.
+- La messagerie acheteur-vendeur dispose d'une API REST persistante (backend) ; son interface React et les paiements restent à développer.
 
 ## Pour aller plus loin
 
 - [Déploiement GitOps](deploiement.md)
 - [MinIO, stockage des photos](minio.md)
 - [Photos des annonces (API et cohérence)](photos-annonces.md)
+- [Messagerie acheteur-vendeur (API REST et règles d'accès)](messagerie.md)
 - [Catalogue des outils](../outils/README.md)

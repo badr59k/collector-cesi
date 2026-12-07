@@ -47,6 +47,16 @@ public interface AnnonceRepository extends JpaRepository<Annonce, Long> {
     Optional<Annonce> verrouillerAnnonceDuVendeur(@Param("id") Long id, @Param("vendeurId") String vendeurId);
 
     /**
+     * Annonce d'identifiant et de statut donnes, verrouillee en lecture jusqu'a la fin de la
+     * transaction (SELECT ... FOR SHARE). Utilisee a l'ouverture d'une conversation : l'annonce ne
+     * peut ni etre supprimee ni changer de statut avant l'insertion de la conversation. Apres une
+     * attente, PostgreSQL reevalue la condition de statut sur la valeur validee.
+     */
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    @Query("SELECT a FROM Annonce a WHERE a.id = :id AND a.statut = :statut")
+    Optional<Annonce> verrouillerEnLecture(@Param("id") Long id, @Param("statut") String statut);
+
+    /**
      * Decision de moderation atomique : un seul UPDATE conditionnel, sans lecture prealable.
      * La ligne n'est modifiee que si elle est encore dans le statut attendu et n'appartient pas
      * au moderateur (une annonce historique sans vendeur reste moderable).

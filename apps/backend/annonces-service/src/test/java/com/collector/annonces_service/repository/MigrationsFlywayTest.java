@@ -43,8 +43,8 @@ class MigrationsFlywayTest {
 
         int executees = flyway(schema).load().migrate().migrationsExecuted;
 
-        // V2 et V3 (photos) s'appliquent sur la base existante.
-        assertThat(executees).isEqualTo(2);
+        // V2, V3 (photos) et V4 (messagerie) s'appliquent sur la base existante.
+        assertThat(executees).isEqualTo(3);
         assertThat(lire("SELECT titre || '|' || statut || '|' || prix || '|' || COALESCE(vendeur_id, 'NULL') "
                 + "FROM " + schema + ".annonce")).isEqualTo("Ancienne annonce|PUBLIEE|50.00|NULL");
         // Rejouer les migrations ne change rien.
@@ -64,7 +64,7 @@ class MigrationsFlywayTest {
         int executees = flyway(schema).baselineOnMigrate(true).baselineVersion("0").load()
                 .migrate().migrationsExecuted;
 
-        assertThat(executees).isEqualTo(3);
+        assertThat(executees).isEqualTo(4);
         assertThat(lire("SELECT titre || '|' || prix || '|' || COALESCE(vendeur_id, 'NULL') FROM "
                 + schema + ".annonce")).isEqualTo("Annonce manuelle|75.50|NULL");
     }
@@ -102,6 +102,49 @@ class MigrationsFlywayTest {
         assertThat(lire("SELECT count(*) FROM " + schema + ".photo_annonce")).isEqualTo("0");
         assertThat(lire("SELECT string_agg(cle_objet, ',' ORDER BY cle_objet) FROM " + schema
                 + ".objet_stockage_a_supprimer")).isEqualTo("annonces/1/a.png,annonces/1/b.png");
+    }
+
+    @Test
+    void v4ContraintesDeLaMessagerieEtSuppressionAvecLAnnonce() throws SQLException {
+        String schema = "messagerie_v4";
+        flyway(schema).load().migrate();
+        executer("INSERT INTO " + schema + ".annonce (id, titre, description, prix, statut, vendeur_id) VALUES "
+                + "(1, 'Annonce', 'Avec messages', 10.00, 'PUBLIEE', 'vendeur'), "
+                + "(2, 'Autre', 'Conservee', 20.00, 'PUBLIEE', 'vendeur')");
+        String conversation = "INSERT INTO " + schema + ".conversation "
+                + "(id, annonce_id, acheteur_id, vendeur_id, created_at, updated_at) VALUES ";
+        executer(conversation + "(10, 1, 'acheteur', 'vendeur', now(), now()), "
+                + "(11, 1, 'autre-acheteur', 'vendeur', now(), now()), "
+                + "(20, 2, 'acheteur', 'vendeur', now(), now())");
+
+        // Une seule conversation par acheteur et par annonce ; jamais avec soi-meme.
+        assertThatThrownBy(() -> executer(conversation + "(12, 1, 'acheteur', 'vendeur', now(), now())"))
+                .isInstanceOf(SQLException.class);
+        assertThatThrownBy(() -> executer(conversation + "(13, 1, 'vendeur', 'vendeur', now(), now())"))
+                .isInstanceOf(SQLException.class);
+        assertThatThrownBy(() -> executer(conversation + "(14, 1, '', 'vendeur', now(), now())"))
+                .isInstanceOf(SQLException.class);
+        // Annonce inexistante : aucune conversation orpheline.
+        assertThatThrownBy(() -> executer(conversation + "(15, 99, 'acheteur', 'vendeur', now(), now())"))
+                .isInstanceOf(SQLException.class);
+
+        String message = "INSERT INTO " + schema + ".message (conversation_id, expediteur_id, contenu, created_at) VALUES ";
+        executer(message + "(10, 'acheteur', 'Bonjour', now()), (10, 'vendeur', 'Bonjour a vous', now()), "
+                + "(20, 'acheteur', 'Toujours disponible ?', now())");
+        // Message non vide, 2000 caracteres au plus, dans une conversation existante.
+        assertThatThrownBy(() -> executer(message + "(10, 'acheteur', ' ' || chr(10) || chr(9), now())"))
+                .isInstanceOf(SQLException.class);
+        assertThatThrownBy(() -> executer(message + "(10, 'acheteur', repeat('x', 2001), now())"))
+                .isInstanceOf(SQLException.class);
+        assertThatThrownBy(() -> executer(message + "(99, 'acheteur', 'Perdu', now())"))
+                .isInstanceOf(SQLException.class);
+        executer(message + "(10, 'acheteur', repeat('x', 2000), now())");
+
+        // Suppression de l'annonce : ses conversations et leurs messages disparaissent avec elle,
+        // ceux des autres annonces sont conserves.
+        executer("DELETE FROM " + schema + ".annonce WHERE id = 1");
+        assertThat(lire("SELECT string_agg(id::text, ',') FROM " + schema + ".conversation")).isEqualTo("20");
+        assertThat(lire("SELECT string_agg(contenu, ',') FROM " + schema + ".message")).isEqualTo("Toujours disponible ?");
     }
 
     private FluentConfiguration flyway(String schema) {
