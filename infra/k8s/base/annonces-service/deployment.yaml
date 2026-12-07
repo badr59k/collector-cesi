@@ -75,6 +75,14 @@ spec:
                   key: PHOTOS_S3_SECRET_KEY
                   optional: true
 
+            # Route interne /api/interne/annonces/{id}/contact : seul le client Keycloak technique
+            # de la messagerie, porteur du role client dedie, est accepte. Ce ne sont pas des
+            # secrets. Sans ces variables, la route refuse toute requete (echec ferme).
+            - name: INTERNE_MESSAGERIE_CLIENT_ID
+              value: collector-messagerie
+            - name: INTERNE_MESSAGERIE_ROLE
+              value: contact-annonces
+
             # Expose les endpoints de santé Kubernetes.
             - name: MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED
               value: "true"

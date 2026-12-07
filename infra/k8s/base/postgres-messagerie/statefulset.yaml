@@ -1,0 +1,160 @@
+# Instance PostgreSQL DEDIEE a la messagerie : StatefulSet, Service, volume et identifiants
+# distincts de ceux des annonces. Le StatefulSet "postgres" existant et son volume ne sont ni
+# modifies ni partages : une erreur ici ne peut pas toucher aux donnees des annonces.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres-messagerie
+  namespace: collector
+  labels:
+    app: postgres-messagerie
+  annotations:
+    # Applique apres les ressources de la vague 0, dont les SealedSecrets.
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  serviceName: postgres-messagerie
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres-messagerie
+  template:
+    metadata:
+      labels:
+        app: postgres-messagerie
+    spec:
+      # PostgreSQL n'a pas besoin d'acceder a l'API Kubernetes.
+      automountServiceAccountToken: false
+
+      # Utilisateur postgres de l'image Alpine (UID/GID 70), sans les droits root.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        runAsGroup: 70
+        # Rend le nouveau volume accessible en ecriture a cet utilisateur.
+        fsGroup: 70
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+
+      containers:
+        - name: postgres
+          # Meme image que PostgreSQL annonces.
+          image: postgres:17-alpine
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            privileged: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          ports:
+            - name: postgres
+              containerPort: 5432
+
+          env:
+            # Base d'administration seulement : collector_messagerie est creee par le script
+            # d'initialisation, avec le compte applicatif comme proprietaire.
+            - name: POSTGRES_DB
+              value: postgres
+
+            # Compte administrateur de CETTE instance, jamais utilise par l'application.
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-messagerie-admin
+                  key: POSTGRES_USER
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-messagerie-admin
+                  key: POSTGRES_PASSWORD
+
+            # Compte applicatif, lu par le script d'initialisation uniquement.
+            - name: MESSAGERIE_DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: messagerie-db
+                  key: MESSAGERIE_DB_USER
+            - name: MESSAGERIE_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: messagerie-db
+                  key: MESSAGERIE_DB_PASSWORD
+
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+
+          # Les sondes passent par TCP (127.0.0.1) : pendant l'initialisation, le serveur
+          # temporaire n'ecoute que sur le socket local, le Pod n'est donc pas declare pret trop tot.
+          startupProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - pg_isready -h 127.0.0.1 -p 5432 -U "$POSTGRES_USER" -d postgres
+            periodSeconds: 5
+            failureThreshold: 36
+
+          readinessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - pg_isready -h 127.0.0.1 -p 5432 -U "$POSTGRES_USER" -d postgres
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+
+          livenessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - pg_isready -h 127.0.0.1 -p 5432 -U "$POSTGRES_USER" -d postgres
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+
+          volumeMounts:
+            - name: postgres-messagerie-data
+              mountPath: /var/lib/postgresql/data
+            - name: init
+              mountPath: /docker-entrypoint-initdb.d
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+            - name: run
+              mountPath: /var/run/postgresql
+
+      volumes:
+        # Script executable : l'image l'execute dans un processus separe.
+        - name: init
+          configMap:
+            name: postgres-messagerie-init
+            defaultMode: 0555
+        - name: tmp
+          emptyDir:
+            sizeLimit: 100Mi
+        - name: run
+          emptyDir:
+            sizeLimit: 20Mi
+
+  # Volume propre a la messagerie (PVC postgres-messagerie-data-postgres-messagerie-0).
+  volumeClaimTemplates:
+    - metadata:
+        name: postgres-messagerie-data
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi

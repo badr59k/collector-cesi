@@ -1,0 +1,66 @@
+# Script d'initialisation de l'instance PostgreSQL dediee a la messagerie.
+#
+# L'image officielle l'execute UNE SEULE FOIS, au premier demarrage sur un volume vide.
+# Il cree :
+#  - le compte applicatif (MESSAGERIE_DB_USER), sans aucun privilege d'administration ;
+#  - la base collector_messagerie, dont ce compte est proprietaire.
+# Les tables sont ensuite creees par Flyway (V1) avec ce compte.
+#
+# Aucun identifiant ici : psql lit les valeurs dans l'environnement du conteneur (Secret
+# messagerie-db), jamais en argument de commande. En cas d'erreur, l'initialisation echoue et le
+# Pod ne devient pas pret (voir docs/architecture/messagerie-infrastructure.md).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-messagerie-init
+  namespace: collector
+  labels:
+    app: postgres-messagerie
+data:
+  01-creer-base-messagerie.sh: |
+    #!/usr/bin/env bash
+    set -Eeuo pipefail
+
+    : "${MESSAGERIE_DB_USER:?MESSAGERIE_DB_USER absent}"
+    : "${MESSAGERIE_DB_PASSWORD:?MESSAGERIE_DB_PASSWORD absent}"
+
+    # Nom de role simple : lettres minuscules, chiffres et _ (3 a 63 caracteres).
+    if [[ ! "$MESSAGERIE_DB_USER" =~ ^[a-z_][a-z0-9_]{2,62}$ ]]; then
+      echo "MESSAGERIE_DB_USER invalide : lettres minuscules, chiffres et _ uniquement." >&2
+      exit 1
+    fi
+    if [[ "$MESSAGERIE_DB_USER" == "$POSTGRES_USER" ]]; then
+      echo "Le compte applicatif doit differer du compte administrateur." >&2
+      exit 1
+    fi
+    if (( ${#MESSAGERIE_DB_PASSWORD} < 32 )); then
+      echo "Mot de passe du compte applicatif trop court (32 caracteres minimum)." >&2
+      exit 1
+    fi
+
+    psql -v ON_ERROR_STOP=1 --no-psqlrc --no-password \
+      --username "$POSTGRES_USER" --dbname postgres <<'SQL'
+    \getenv utilisateur MESSAGERIE_DB_USER
+    \getenv mot_de_passe MESSAGERIE_DB_PASSWORD
+    -- Aucune requete de cette session, donc aucun mot de passe, n'est ecrite dans les journaux.
+    SET log_statement = 'none';
+    SET log_min_error_statement = 'panic';
+
+    -- Compte applicatif sans privilege d'administration.
+    SELECT format('CREATE ROLE %I LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD %L',
+                  :'utilisateur', :'mot_de_passe') \gexec
+
+    -- Base dediee, dont il est proprietaire : Flyway peut y creer ses tables, et uniquement la.
+    SELECT format('CREATE DATABASE collector_messagerie OWNER %I ENCODING ''UTF8'' TEMPLATE template0',
+                  :'utilisateur') \gexec
+    REVOKE ALL ON DATABASE collector_messagerie FROM PUBLIC;
+    SELECT format('GRANT CONNECT, TEMPORARY ON DATABASE collector_messagerie TO %I', :'utilisateur') \gexec
+
+    -- Aucune connexion du compte applicatif aux bases d'administration.
+    REVOKE CONNECT ON DATABASE postgres FROM PUBLIC;
+    REVOKE CONNECT ON DATABASE template1 FROM PUBLIC;
+
+    -- Schema public : reserve au proprietaire de la base (le compte applicatif).
+    \connect collector_messagerie
+    REVOKE ALL ON SCHEMA public FROM PUBLIC;
+    SQL

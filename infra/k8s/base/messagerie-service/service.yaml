@@ -1,0 +1,16 @@
+# Service interne de la messagerie, sans exposition hors du cluster.
+apiVersion: v1
+kind: Service
+metadata:
+  name: messagerie-service
+  namespace: collector
+  labels:
+    app: messagerie-service
+spec:
+  type: ClusterIP
+  selector:
+    app: messagerie-service
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

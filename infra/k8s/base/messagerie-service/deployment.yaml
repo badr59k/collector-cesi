@@ -1,0 +1,133 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: messagerie-service
+  namespace: collector
+  labels:
+    app: messagerie-service
+  annotations:
+    # Applique apres la base de la messagerie (vague 1).
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: messagerie-service
+  template:
+    metadata:
+      labels:
+        app: messagerie-service
+    spec:
+      # Le Pod n'a pas besoin d'acceder a l'API Kubernetes.
+      automountServiceAccountToken: false
+
+      # Execute les conteneurs sans les droits root.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+
+      containers:
+        - name: messagerie-service
+          # Image signee par la CI backend, figee par digest dans l'overlay (images:).
+          # Aucun tag ici : sans digest dans l'overlay, l'image n'est jamais deployee.
+          image: ghcr.io/badr59k/collector-messagerie
+          imagePullPolicy: IfNotPresent
+          # Permet a Java d'utiliser des fichiers temporaires.
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          ports:
+            - name: http
+              containerPort: 8080
+
+          env:
+            # Base DEDIEE de la messagerie, compte applicatif sans privilege d'administration.
+            - name: MESSAGERIE_DB_URL
+              value: jdbc:postgresql://postgres-messagerie:5432/collector_messagerie
+            - name: MESSAGERIE_DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: messagerie-db
+                  key: MESSAGERIE_DB_USER
+            - name: MESSAGERIE_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: messagerie-db
+                  key: MESSAGERIE_DB_PASSWORD
+
+            # Resolution des annonces : route interne d'annonces-service, dans le cluster.
+            - name: ANNONCES_SERVICE_URL
+              value: http://annonces-service.collector.svc.cluster.local:8080
+
+            # Client Keycloak technique (client credentials). Le secret vient uniquement du
+            # Secret scelle messagerie-keycloak. ANNONCES_SERVICE_SCOPE n'est pas defini : aucun
+            # scope n'est demande (l'autorisation repose sur le role client contact-annonces).
+            - name: MESSAGERIE_CLIENT_ID
+              value: collector-messagerie
+            - name: MESSAGERIE_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: messagerie-keycloak
+                  key: MESSAGERIE_CLIENT_SECRET
+
+            # Adresses de Keycloak propres a l'environnement : voir l'overlay
+            # (KEYCLOAK_JWK_SET_URI et ANNONCES_SERVICE_TOKEN_URI). KEYCLOAK_ISSUER_URI garde sa
+            # valeur par defaut, egale au claim "iss" reellement emis.
+
+            # Expose les endpoints de sante Kubernetes.
+            - name: MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED
+              value: "true"
+
+            # Verifie aussi PostgreSQL avant de recevoir du trafic.
+            - name: MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE
+              value: "readinessState,db"
+
+          # Laisse le temps a Spring Boot de demarrer (migrations Flyway comprises).
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 5
+            failureThreshold: 24
+
+          # Verifie si Spring Boot peut recevoir des requetes.
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+
+          # Redemarre le conteneur si Spring Boot ne repond plus.
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 5
+
+          # Reserve et limite les ressources du conteneur.
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+
+          # Limite les privileges du conteneur.
+          securityContext:
+            allowPrivilegeEscalation: false
+            privileged: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+
+      # Espace temporaire accessible en ecriture.
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 100Mi

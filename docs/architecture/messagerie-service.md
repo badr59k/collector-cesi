@@ -1,6 +1,6 @@
 # Microservice de messagerie (`messagerie-service`)
 
-> **État : construit et testé, pas encore déployé.** Les deux services implémentent et testent le contrat interne et l'authentification machine à machine (`./mvnw clean verify` dans chacun). Restent à faire, dans l'incrément suivant : la configuration Keycloak réelle (décrite ci-dessous, **à créer**), les Secrets scellés, l'image Docker, la CI, les manifestes Kubernetes et le réseau. Tant que Keycloak et les variables ne sont pas configurés, toute ouverture de conversation et tout envoi de message échouent en mode fermé (`503`).
+> **État : construit et testé ; infrastructure Kubernetes préparée, pas encore déployée.** Les deux services implémentent et testent le contrat interne et l'authentification machine à machine (`./mvnw clean verify` dans chacun). Les manifests, la base PostgreSQL dédiée, le `Dockerfile` et la procédure d'activation sont décrits dans [messagerie-infrastructure.md](messagerie-infrastructure.md). Tant que Keycloak, les Secrets scellés et l'image signée ne sont pas en place, toute ouverture de conversation et tout envoi de message échouent en mode fermé (`503`).
 
 ## Responsabilités
 
@@ -153,7 +153,7 @@ L'export du realm n'est pas versionné dans le dépôt. Il faut donc vérifier c
 | Variable (`messagerie-service`) | Rôle | Exemple |
 |---|---|---|
 | `ANNONCES_SERVICE_URL` | Adresse interne d'`annonces-service` | `http://annonces-service.collector.svc.cluster.local:8080` |
-| `ANNONCES_SERVICE_TOKEN_URI` | Adresse d'émission des jetons de Keycloak, joignable depuis le Pod | `http://keycloak…/realms/collector/protocol/openid-connect/token` |
+| `ANNONCES_SERVICE_TOKEN_URI` | Adresse d'émission des jetons de Keycloak, joignable depuis le Pod. Le `iss` des jetons obtenus doit rester l'adresse publique : voir [messagerie-infrastructure.md](messagerie-infrastructure.md#keycloak--le-claim-iss-réellement-émis) | `http://host.docker.internal:8084/realms/collector/protocol/openid-connect/token` (local) |
 | `MESSAGERIE_CLIENT_ID` | Client technique | `collector-messagerie` |
 | `MESSAGERIE_CLIENT_SECRET` | Secret du client (Secret scellé) | — |
 | `ANNONCES_SERVICE_SCOPE` | Scope à demander, **vide par défaut** car aucun n'est nécessaire. S'il est renseigné, il doit exister dans Keycloak, sinon chaque demande de jeton échoue (`invalid_scope`) | — |
@@ -186,13 +186,16 @@ Les garanties de la version monolithique sont conservées, et testées sur Postg
 - **Ouverture.** Elle passe par `INSERT … ON CONFLICT (annonce_id, acheteur_id) DO NOTHING` : des ouvertures simultanées, sur une ou plusieurs instances, aboutissent à une seule conversation, sans erreur.
 - **Envoi.** La conversation est verrouillée (`FOR UPDATE`) pendant l'enregistrement : les messages d'une conversation sont enregistrés l'un après l'autre et leurs dates ne reculent jamais.
 
-## Reste à intégrer (incrément suivant)
+## Reste à intégrer
 
-1. **Keycloak réel.** Créer les clients et le rôle décrits ci-dessus, puis vérifier les claims émis.
-2. **Secrets.** Créer par Secret scellé le secret de `collector-messagerie` pour `messagerie-service`, et renseigner `INTERNE_MESSAGERIE_CLIENT_ID` pour `annonces-service`.
-3. **Image et CI.** Ajouter le `Dockerfile` et la matrice CI : tests, Hadolint, Trivy, signature Cosign.
-4. **Kubernetes.** Ajouter le Deployment, le Service, les sondes de santé, la base et le compte PostgreSQL dédiés, et une NetworkPolicy qui n'autorise que deux flux :
-   - du frontend vers la messagerie ;
-   - de la messagerie vers `annonces-service`.
-5. **Branche `feat/messagerie-backend`.** Ne pas la fusionner telle quelle : sa migration V4 créerait des tables de messagerie dans la base des annonces.
-6. **Frontend.** Brancher la page Messagerie sur ce service, à une adresse distincte de celle d'`annonces-service`.
+L'activation suit la procédure de [messagerie-infrastructure.md](messagerie-infrastructure.md) :
+
+1. Fixer l'adresse publique de Keycloak (`KC_HOSTNAME`).
+2. Créer les Secrets scellés de la base, puis activer la base dédiée.
+3. Ajouter `messagerie-service` à la CI backend (incrément suivant), pour publier l'image signée.
+4. Sceller le secret du client `collector-messagerie`, puis activer le service.
+
+Deux autres points restent hors de cette procédure :
+
+- **Branche `feat/messagerie-backend`.** Ne pas la fusionner telle quelle : sa migration V4 créerait des tables de messagerie dans la base des annonces.
+- **Frontend.** Brancher la page Messagerie sur ce service, à une adresse distincte de celle d'`annonces-service`.

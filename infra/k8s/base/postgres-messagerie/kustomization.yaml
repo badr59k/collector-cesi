@@ -1,0 +1,16 @@
+# Instance PostgreSQL dediee a la messagerie.
+#
+# Pas encore referencee par infra/k8s/base/kustomization.yaml : elle sera activee apres la
+# creation des deux Secrets scelles (docs/architecture/messagerie-infrastructure.md, etape 2).
+# Tant que ces fichiers n'existent pas, "kustomize build" de ce dossier echoue : c'est voulu,
+# l'instance ne peut pas etre deployee sans ses identifiants.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - sealed-secret-admin.yaml
+  - sealed-secret-db.yaml
+  - configmap-init.yaml
+  - service.yaml
+  - networkpolicy.yaml
+  - statefulset.yaml

@@ -1,0 +1,26 @@
+# Seul messagerie-service peut joindre la base de la messagerie. annonces-service, le frontend et
+# tout autre Pod sont refuses. PostgreSQL n'a besoin d'aucune connexion sortante.
+# L'application effective depend du plugin reseau (CNI) du cluster : voir
+# docs/architecture/messagerie-infrastructure.md.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgres-messagerie-acces-restreint
+  namespace: collector
+spec:
+  podSelector:
+    matchLabels:
+      app: postgres-messagerie
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: messagerie-service
+      ports:
+        - protocol: TCP
+          port: 5432
+  # Aucune regle de sortie : tout trafic sortant est refuse.
+  egress: []

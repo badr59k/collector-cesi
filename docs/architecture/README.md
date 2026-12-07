@@ -12,7 +12,7 @@ Collector est une marketplace d'objets de collection. Le projet est actuellement
 | Nginx non privilégié | Distribution des fichiers statiques | Déployé |
 | `annonces-service` (Spring Boot) | API initiale des annonces | Déployé ; fonctionnalités à enrichir |
 | PostgreSQL | Persistance des données backend | Déployé |
-| `messagerie-service` (Spring Boot) | Messagerie acheteur-vendeur, base dédiée | Construit et testé ; intégration avec `annonces-service` et déploiement à venir |
+| `messagerie-service` (Spring Boot) | Messagerie acheteur-vendeur, base PostgreSQL dédiée | Construit et testé ; manifests Kubernetes préparés, activation à venir |
 | MinIO | Stockage objet S3 des photos d'annonces | Bucket privé, accès par le backend uniquement |
 | GitHub Actions | Pipelines DevSecOps séparés | Opérationnel |
 | GHCR et Cosign | Publication et signature des images | Opérationnel |
@@ -55,4 +55,5 @@ Les ressources applicatives sont dans `infra/k8s/base/`, les politiques d'admiss
 - [MinIO, stockage des photos](minio.md)
 - [Photos des annonces (API et cohérence)](photos-annonces.md)
 - [Microservice de messagerie (responsabilités, contrat interne, Keycloak)](messagerie-service.md)
+- [Infrastructure Kubernetes de la messagerie (base dédiée, Secrets, activation)](messagerie-infrastructure.md)
 - [Catalogue des outils](../outils/README.md)

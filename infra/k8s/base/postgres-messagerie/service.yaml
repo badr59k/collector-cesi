@@ -1,0 +1,18 @@
+# Service interne de la base de la messagerie, distinct du Service "postgres" des annonces.
+# Joignable uniquement par messagerie-service (voir networkpolicy.yaml).
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-messagerie
+  namespace: collector
+  labels:
+    app: postgres-messagerie
+spec:
+  # Service headless, comme PostgreSQL annonces : nom DNS stable pour le StatefulSet.
+  clusterIP: None
+  selector:
+    app: postgres-messagerie
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres

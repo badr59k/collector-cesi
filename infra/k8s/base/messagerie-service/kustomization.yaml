@@ -1,0 +1,14 @@
+# Microservice de messagerie.
+#
+# Pas encore reference par infra/k8s/base/kustomization.yaml : il sera active quand l'image
+# signee existera sur GHCR et que le Secret scelle messagerie-keycloak aura ete cree
+# (docs/architecture/messagerie-infrastructure.md, etape 4). Tant que ce fichier n'existe pas,
+# "kustomize build" de ce dossier echoue : c'est voulu.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - sealed-secret-keycloak.yaml
+  - service.yaml
+  - networkpolicy.yaml
+  - deployment.yaml

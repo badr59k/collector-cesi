@@ -1,0 +1,27 @@
+# Patch local de messagerie-service : adresses de Keycloak vues depuis les Pods de Docker Desktop.
+#
+# Pas encore reference par kustomization.yaml : il sera ajoute a "patches" en meme temps que le
+# dossier base/messagerie-service (docs/architecture/messagerie-infrastructure.md, etape 4).
+#
+#  - KEYCLOAK_ISSUER_URI n'est PAS defini : sa valeur par defaut est le claim "iss" reellement
+#    emis (http://localhost:8084/realms/collector), comme pour annonces-service.
+#  - KEYCLOAK_JWK_SET_URI : cles publiques, joignables depuis le Pod.
+#  - ANNONCES_SERVICE_TOKEN_URI : point d'emission des jetons client credentials. Les jetons
+#    obtenus ainsi doivent porter le meme "iss" que les autres : cela exige que Keycloak ait une
+#    adresse publique fixe (KC_HOSTNAME dans infra/keycloak/compose.yml), sinon "iss" vaudrait
+#    http://host.docker.internal:8084/... et annonces-service refuserait le jeton (401).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: messagerie-service
+  namespace: collector
+spec:
+  template:
+    spec:
+      containers:
+        - name: messagerie-service
+          env:
+            - name: KEYCLOAK_JWK_SET_URI
+              value: http://host.docker.internal:8084/realms/collector/protocol/openid-connect/certs
+            - name: ANNONCES_SERVICE_TOKEN_URI
+              value: http://host.docker.internal:8084/realms/collector/protocol/openid-connect/token

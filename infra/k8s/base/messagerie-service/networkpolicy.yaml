@@ -1,0 +1,59 @@
+# Flux reseau de messagerie-service, limites au strict necessaire.
+#
+# Entree : aucun Pod du cluster n'appelle la messagerie. L'acces local passe par
+# "kubectl port-forward", qui n'est pas soumis aux NetworkPolicies ; les sondes du kubelet
+# restent autorisees par les CNI usuels. Un futur point d'entree (Ingress) devra etre ajoute
+# explicitement ici.
+#
+# Sortie :
+#  - DNS du cluster ;
+#  - sa base dediee (postgres-messagerie:5432), jamais la base des annonces ;
+#  - annonces-service:8080 (route interne /api/interne/annonces/{id}/contact) ;
+#  - Keycloak sur le port 8084 (cles publiques et jetons client credentials). En local, Keycloak
+#    tourne hors du cluster (host.docker.internal), dont l'adresse IP varie : seul le port est fixe.
+#
+# L'application effective depend du plugin reseau (CNI) du cluster : voir
+# docs/architecture/messagerie-infrastructure.md.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: messagerie-service-flux
+  namespace: collector
+spec:
+  podSelector:
+    matchLabels:
+      app: messagerie-service
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              app: postgres-messagerie
+      ports:
+        - protocol: TCP
+          port: 5432
+    - to:
+        - podSelector:
+            matchLabels:
+              app: annonces-service
+      ports:
+        - protocol: TCP
+          port: 8080
+    - ports:
+        - protocol: TCP
+          port: 8084

@@ -21,9 +21,10 @@ spec:
         operations: ["CREATE"]
         resources: ["pods"]
 
-  # Contrôle uniquement l'image de notre backend.
+  # Contrôle les images de nos microservices backend (même workflow de signature).
   matchImageReferences:
     - glob: "ghcr.io/badr59k/collector-annonces*"
+    - glob: "ghcr.io/badr59k/collector-messagerie*"
 
   # Accepte les signatures de notre workflow GitHub Actions.
   attestors:
