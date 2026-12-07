@@ -80,8 +80,11 @@ public class PurgeStockagePhotos {
         if (!stockage.disponible()) {
             return;
         }
-        List<TachePurge> lot = transactionTemplate.execute(statut -> objetsASupprimer.prendreLot(TAILLE_LOT, BAIL));
-        if (lot == null) {
+        List<TachePurge> lot = java.util.Objects.requireNonNull(
+                transactionTemplate.execute(statut -> objetsASupprimer.prendreLot(TAILLE_LOT, BAIL)),
+                "La prise du lot de purge ne doit pas retourner null");
+
+        if (lot.isEmpty()) {
             return;
         }
         // La transaction de prise est validee : plus aucun verrou n'est tenu pendant les appels reseau.
