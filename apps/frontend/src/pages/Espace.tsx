@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { DiagnosticApi } from "../components/DiagnosticApi";
 import { NavEspace, Page } from "../components/Layout";
 import { ErreurApi } from "../lib/api";
@@ -14,6 +14,19 @@ import {
   type SaisieAnnonce,
 } from "../lib/annonces";
 import { keycloak } from "../lib/keycloak";
+import {
+  ACCEPT_PHOTOS,
+  ajouterPhoto,
+  chargerContenuPhoto,
+  erreurPhoto,
+  estFichierRefuse,
+  listerPhotos,
+  PHOTOS_MAX,
+  supprimerPhoto,
+  trierSelection,
+  type PhotoAnnonce,
+} from "../lib/photos";
+import { useChargement } from "../lib/useChargement";
 import { formaterPrix } from "../lib/regles";
 import { lien } from "../lib/router";
 import { ecart } from "../lib/style";
@@ -364,6 +377,21 @@ function MesAnnonces() {
                         </div>
                         <p className="mono-b petit">Annonce n° {a.id}</p>
                         <p style={{ overflowWrap: "anywhere", whiteSpace: "pre-line" }}>{a.description}</p>
+                        <PhotosAnnonce
+                          annonce={a}
+                          occupee={occupee}
+                          verrouiller={verrouiller}
+                          deverrouiller={deverrouiller}
+                          onRetour={(nouveau) => {
+                            setRetour(nouveau);
+                            // Le serveur a pu remettre l'annonce EN_ATTENTE : statut et chiffres relus.
+                            actualiser();
+                          }}
+                          onDebut={() => {
+                            setASupprimer(null);
+                            setRetour(null);
+                          }}
+                        />
                       </div>
                       <div className="stack" style={{ alignItems: "flex-end", ...ecart(8) }}>
                         <span className="disp" style={{ fontSize: 30 }}>
@@ -419,6 +447,240 @@ function MesAnnonces() {
       </section>
     </>
   );
+}
+
+/** Explication affichee quand une modification des photos remet l'annonce en moderation. */
+function messageRetourEnAttente(statutAvant: string): string {
+  if (statutAvant === "PUBLIEE") {
+    return " Ton annonce repasse en attente de validation : toute photo doit être vérifiée par un administrateur. Elle quitte le catalogue jusqu'à sa nouvelle approbation.";
+  }
+  if (statutAvant === "REFUSEE") {
+    return " Ton annonce repasse en attente de validation par un administrateur.";
+  }
+  return " Ton annonce reste en attente de validation.";
+}
+
+/** Erreur d'une operation sur les photos, au format des retours de la liste. */
+function retourErreurPhoto(erreur: unknown, action: "ajout" | "suppression", prefixe = ""): Retour {
+  const { message, reconnexion, incertain } = erreurPhoto(erreur, action);
+  return {
+    type: "erreur",
+    texte: `${prefixe}${message}${incertain ? " Actualise tes annonces avant de réessayer." : ""}`,
+    actualiser: !reconnexion,
+    reconnexion,
+  };
+}
+
+/**
+ * Photos d'une annonce du vendeur (tous statuts) : affichage, ajout dans la limite de 5 et
+ * retrait. Les operations utilisent le verrou de l'annonce : pas d'envoi concurrent, ni pendant
+ * une modification ou une suppression de cette annonce.
+ */
+function PhotosAnnonce({
+  annonce,
+  occupee,
+  verrouiller,
+  deverrouiller,
+  onRetour,
+  onDebut,
+}: {
+  annonce: Annonce;
+  occupee: boolean;
+  verrouiller: (id: number) => boolean;
+  deverrouiller: (id: number) => void;
+  onRetour: (retour: Retour) => void;
+  onDebut: () => void;
+}) {
+  const [version, setVersion] = useState(0);
+  const [aRetirer, setARetirer] = useState<number | null>(null);
+  const [refus, setRefus] = useState<string[]>([]);
+  const [progression, setProgression] = useState("");
+  const champ = useRef<HTMLInputElement>(null);
+  const id = annonce.id;
+
+  // Lecture avec le jeton : les photos d'une annonce EN_ATTENTE ou REFUSEE sont privees.
+  const { etat, reessayer } = useChargement((signal) => listerPhotos(id, { authentifie: true, signal }), `${id}#${version}`);
+  const photos = etat.statut === "succes" ? etat.donnees : null;
+  const places = photos ? PHOTOS_MAX - photos.length : 0;
+
+  async function ajouter(evenement: ChangeEvent<HTMLInputElement>) {
+    const selection = Array.from(evenement.target.files ?? []);
+    evenement.target.value = "";
+    if (selection.length === 0 || !photos) return;
+    const { acceptes, refus: refusSelection } = trierSelection(selection, places);
+    setRefus(refusSelection);
+    if (acceptes.length === 0 || !verrouiller(id)) return;
+    onDebut();
+    const statutAvant = annonce.statut;
+    let ajoutees = 0;
+    let echec: unknown = null;
+    try {
+      for (const [index, fichier] of acceptes.entries()) {
+        setProgression(`Envoi de la photo ${index + 1} sur ${acceptes.length}…`);
+        try {
+          await ajouterPhoto(id, fichier);
+          ajoutees++;
+        } catch (erreur) {
+          echec = erreur;
+          // Un refus propre a ce fichier n'empeche pas d'envoyer les suivants.
+          if (!estFichierRefuse(erreur)) break;
+        }
+      }
+    } finally {
+      setProgression("");
+      deverrouiller(id);
+      setVersion((v) => v + 1);
+    }
+    const bilan = `${ajoutees} photo${ajoutees > 1 ? "s ajoutées" : " ajoutée"}`;
+    const enAttente = ajoutees > 0 ? messageRetourEnAttente(statutAvant) : "";
+    if (echec === null) {
+      onRetour({ type: "succes", texte: `${bilan} à « ${annonce.titre} ».${enAttente}` });
+    } else {
+      const retour = retourErreurPhoto(echec, "ajout", ajoutees > 0 ? `${bilan} ; un envoi a échoué : ` : "");
+      onRetour(retour.type === "erreur" ? { ...retour, texte: `${retour.texte}${enAttente}` } : retour);
+    }
+  }
+
+  async function retirer(photo: PhotoAnnonce) {
+    if (!verrouiller(id)) return;
+    onDebut();
+    const statutAvant = annonce.statut;
+    let retour: Retour;
+    try {
+      await supprimerPhoto(id, photo.id);
+      setARetirer(null);
+      retour = { type: "succes", texte: `Photo ${photo.ordre} retirée de « ${annonce.titre} ».${messageRetourEnAttente(statutAvant)}` };
+    } catch (erreur) {
+      retour = retourErreurPhoto(erreur, "suppression");
+    } finally {
+      deverrouiller(id);
+      setVersion((v) => v + 1);
+    }
+    onRetour(retour);
+  }
+
+  return (
+    <section aria-label={`Photos de ${annonce.titre}`} className="stack" style={{ marginTop: 6, ...ecart(10) }} aria-busy={etat.statut === "chargement" || progression !== ""}>
+      <div className="row" style={{ ...ecart(10), alignItems: "center" }}>
+        <span className="mono-b petit">Photos {photos ? `${photos.length} / ${PHOTOS_MAX}` : ""}</span>
+        <button
+          type="button"
+          className="btn btn-s btn-blanc"
+          onClick={() => champ.current?.click()}
+          disabled={occupee || !photos || places <= 0}
+          aria-label={`Ajouter des photos à ${annonce.titre}`}
+        >
+          {progression ? "Envoi…" : "Ajouter des photos"}
+        </button>
+        <input
+          ref={champ}
+          type="file"
+          accept={ACCEPT_PHOTOS}
+          multiple
+          hidden
+          aria-label={`Photos à ajouter à ${annonce.titre}`}
+          onChange={(e) => void ajouter(e)}
+          disabled={occupee || !photos || places <= 0}
+        />
+      </div>
+      {annonce.statut !== "EN_ATTENTE" ? (
+        <p className="aide" style={{ margin: 0 }}>
+          Ajouter ou retirer une photo remet l'annonce en attente de validation
+          {annonce.statut === "PUBLIEE" ? " : elle quitte le catalogue jusqu'à sa nouvelle approbation." : "."}
+        </p>
+      ) : null}
+      <p aria-live="polite" className="mono-b petit">
+        {progression}
+        {refus.join(" ")}
+      </p>
+
+      {etat.statut === "chargement" && !photos ? <p className="mono-b petit">Chargement des photos…</p> : null}
+      {etat.statut === "erreur" ? (
+        <div className="row" style={ecart(8)}>
+          <p className="petit">Photos indisponibles : {erreurPhoto(etat.erreur, "lecture").message}</p>
+          <button type="button" className="btn btn-s btn-blanc" onClick={reessayer} aria-label={`Recharger les photos de ${annonce.titre}`}>
+            Recharger
+          </button>
+        </div>
+      ) : null}
+      {photos && photos.length === 0 ? <p className="petit">Aucune photo pour le moment.</p> : null}
+      {photos && photos.length > 0 ? (
+        <div className="vignettes">
+          {photos.map((photo) => (
+            <div key={photo.id} className="vignette">
+              <ImageProtegee photo={photo} alt={`Photo ${photo.ordre} de « ${annonce.titre} »`} />
+              <div className="vignette-legende">
+                {aRetirer === photo.id ? (
+                  <>
+                    <span style={{ fontWeight: 700 }}>Retirer la photo {photo.ordre} ?</span>
+                    <button type="button" className="btn btn-s" disabled={occupee} onClick={() => void retirer(photo)}>
+                      {occupee ? "Retrait…" : "Confirmer le retrait"}
+                    </button>
+                    <button type="button" className="btn btn-s btn-blanc" disabled={occupee} onClick={() => setARetirer(null)}>
+                      Garder
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-s btn-blanc"
+                    disabled={occupee}
+                    onClick={() => setARetirer(photo.id)}
+                    aria-label={`Retirer la photo ${photo.ordre} de ${annonce.titre}`}
+                  >
+                    Retirer
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+/**
+ * Image privee lue avec le jeton, puis affichee par une URL locale blob:. L'URL est revoquee
+ * quand la photo change ou disparait ; une reponse arrivee trop tard est ignoree.
+ */
+function ImageProtegee({ photo, alt }: { photo: PhotoAnnonce; alt: string }) {
+  const { annonceId, id } = photo;
+  const cle = `${annonceId}/${id}`;
+  const [image, setImage] = useState<{ cle: string; url: string | null }>({ cle: "", url: null });
+
+  // Le contenu d'une photo ne change jamais : il n'est relu que pour une autre photo.
+  useEffect(() => {
+    const controleur = new AbortController();
+    const cleChargee = `${annonceId}/${id}`;
+    let url: string | null = null;
+    chargerContenuPhoto({ annonceId, id }, { authentifie: true, signal: controleur.signal }).then(
+      (contenu) => {
+        if (controleur.signal.aborted) return;
+        url = URL.createObjectURL(contenu);
+        setImage({ cle: cleChargee, url });
+      },
+      () => {
+        if (!controleur.signal.aborted) setImage({ cle: cleChargee, url: null });
+      },
+    );
+    return () => {
+      controleur.abort();
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [annonceId, id]);
+
+  if (image.cle !== cle) {
+    return <div className="ph" aria-label={`${alt} : chargement`} role="img" />;
+  }
+  if (image.url === null) {
+    return (
+      <div className="ph" role="img" aria-label={`${alt} : image indisponible`}>
+        <span>Image indisponible</span>
+      </div>
+    );
+  }
+  return <img src={image.url} alt={alt} />;
 }
 
 function FormulaireEdition({

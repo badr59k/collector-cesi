@@ -340,6 +340,113 @@ describe("Décisions de modération", () => {
   });
 });
 
+describe("Photos des annonces en attente", () => {
+  const creerUrl = vi.fn<(objet: Blob) => string>();
+  const revoquerUrl = vi.fn<(url: string) => void>();
+  const PNG = () => new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: "image/png" });
+
+  function photo(id: number, ordre: number, annonceId = 7) {
+    return { id, annonceId, ordre, typeMime: "image/png", taille: 4, largeur: 64, hauteur: 48, contenu: `/api/annonces/${annonceId}/photos/${id}/contenu` };
+  }
+
+  const PHOTOS_GAME_BOY = {
+    "/api/annonces/7/photos": [photo(71, 1), photo(72, 2)],
+    "/api/annonces/7/photos/71/contenu": PNG(),
+    "/api/annonces/7/photos/72/contenu": PNG(),
+  };
+
+  function appelsPhotos() {
+    return requete.mock.calls.filter(([chemin]) => chemin.includes("/photos"));
+  }
+
+  beforeEach(() => {
+    let numero = 0;
+    creerUrl.mockReset().mockImplementation(() => `blob:moderation-${++numero}`);
+    revoquerUrl.mockReset();
+    Object.defineProperty(URL, "createObjectURL", { configurable: true, writable: true, value: creerUrl });
+    Object.defineProperty(URL, "revokeObjectURL", { configurable: true, writable: true, value: revoquerUrl });
+  });
+
+  it("montre les photos privées dans l'aperçu, lues avec le jeton, avant toute décision", async () => {
+    servir({ files: [[GAME_BOY, VINYLE]], decisions: PHOTOS_GAME_BOY });
+    await afficherFile();
+    // Aucune photo lue tant que l'administrateur n'ouvre pas un aperçu.
+    expect(appelsPhotos()).toHaveLength(0);
+
+    await cliquer("Voir l'aperçu de Game Boy DMG-01");
+
+    const apercu = screen.getByRole("region", { name: "Aperçu de Game Boy DMG-01" });
+    const image = await within(apercu).findByRole("img", { name: "Photo 1 sur 2 : Game Boy DMG-01" });
+    expect(image.getAttribute("src")).toMatch(/^blob:moderation-/);
+    expect(within(apercu).getByRole("region", { name: "Photos de « Game Boy DMG-01 »" })).toBeInTheDocument();
+    expect(appelsPhotos().length).toBeGreaterThan(0);
+    expect(appelsPhotos().every(([, options]) => options?.authentifie === true)).toBe(true);
+    expect(requete).toHaveBeenCalledWith("/api/annonces/7/photos/71/contenu", expect.objectContaining({ authentifie: true, reponse: "blob" }));
+    // Aucune adresse d'API ni de stockage dans une balise img.
+    expect(document.querySelector('img[src*="/api/"], img[src^="http"]')).toBeNull();
+    expect(appelsDecision().filter(([chemin]) => chemin.startsWith("/api/admin"))).toHaveLength(0);
+
+    await act(async () => {
+      fireEvent.click(within(apercu).getByRole("button", { name: "Photo suivante" }));
+    });
+    expect(within(apercu).getByRole("img", { name: "Photo 2 sur 2 : Game Boy DMG-01" })).toBeInTheDocument();
+  });
+
+  it("approuve après examen ; l'aperçu disparaît et ses URL sont libérées", async () => {
+    servir({
+      files: [[GAME_BOY], []],
+      decisions: { ...PHOTOS_GAME_BOY, "/api/admin/annonces/7/approuver": { ...GAME_BOY, statut: "PUBLIEE" } },
+    });
+    await afficherFile();
+    await cliquer("Voir l'aperçu de Game Boy DMG-01");
+    await screen.findByRole("img", { name: "Photo 1 sur 2 : Game Boy DMG-01" });
+
+    await cliquer("Approuver Game Boy DMG-01");
+
+    expect(screen.getByRole("status")).toHaveTextContent("« Game Boy DMG-01 » est approuvée");
+    expect(screen.queryByRole("region", { name: "Aperçu de Game Boy DMG-01" })).not.toBeInTheDocument();
+    expect(revoquerUrl.mock.calls.map(([url]) => url).sort()).toEqual(["blob:moderation-1", "blob:moderation-2"]);
+  });
+
+  it("libère les URL quand l'aperçu est masqué", async () => {
+    servir({ files: [[GAME_BOY]], decisions: PHOTOS_GAME_BOY });
+    await afficherFile();
+    await cliquer("Voir l'aperçu de Game Boy DMG-01");
+    await screen.findByRole("img", { name: "Photo 1 sur 2 : Game Boy DMG-01" });
+
+    await cliquer("Masquer l'aperçu de Game Boy DMG-01");
+
+    expect(revoquerUrl).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("img")).not.toBeInTheDocument();
+  });
+
+  it("permet de décider même si les photos sont indisponibles", async () => {
+    servir({
+      files: [[GAME_BOY], []],
+      decisions: {
+        "/api/annonces/7/photos": new ErreurApi("interdit", "Action non autorisée pour ce compte.", 403),
+        "/api/admin/annonces/7/refuser": { ...GAME_BOY, statut: "REFUSEE" },
+      },
+    });
+    await afficherFile();
+    await cliquer("Voir l'aperçu de Game Boy DMG-01");
+
+    expect(await screen.findByText("Accès refusé : ton compte ne peut pas consulter ces photos.")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await cliquer("Refuser Game Boy DMG-01");
+    expect(screen.getByRole("status")).toHaveTextContent("« Game Boy DMG-01 » est refusée");
+  });
+
+  it("présente une annonce en attente sans photo", async () => {
+    servir({ files: [[GAME_BOY]], decisions: { "/api/annonces/7/photos": [] } });
+    await afficherFile();
+    await cliquer("Voir l'aperçu de Game Boy DMG-01");
+
+    expect(await screen.findByText("Aucune photo pour cette annonce.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Approuver Game Boy DMG-01" })).toBeEnabled();
+  });
+});
+
 describe("Accès au back-office", () => {
   const authentifieInitial = keycloak.authenticated;
 

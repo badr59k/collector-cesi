@@ -39,6 +39,8 @@ function servir(reponses: Record<string, unknown[]>) {
   const files = Object.fromEntries(Object.entries(reponses).map(([cle, valeurs]) => [cle, [...valeurs]]));
   requete.mockImplementation((chemin, options) => {
     const file = files[`${options?.methode ?? "GET"} ${chemin}`];
+    // Photos non precisees par le test : aucune.
+    if (!file && (options?.methode ?? "GET") === "GET" && /^\/api\/annonces\/\d+\/photos$/.test(chemin)) return Promise.resolve([]);
     if (!file) return Promise.reject(new Error(`Requête inattendue : ${chemin}`));
     const reponse = file.length > 1 ? file.shift() : file[0];
     if (reponse instanceof Promise) return reponse;
@@ -480,5 +482,297 @@ describe("Accès à Mon espace", () => {
     render(<App />);
 
     expect(await screen.findByRole("list")).toHaveTextContent("Game Boy DMG-01");
+  });
+});
+
+/* ---------- Photos ---------- */
+
+describe("Photos de mes annonces", () => {
+  const creerUrl = vi.fn<(objet: Blob) => string>();
+  const revoquerUrl = vi.fn<(url: string) => void>();
+
+  beforeEach(() => {
+    let numero = 0;
+    creerUrl.mockReset().mockImplementation(() => `blob:photo-${++numero}`);
+    revoquerUrl.mockReset();
+    // jsdom ne fournit pas les URL d'objets : simulees pour suivre creation et revocation.
+    Object.defineProperty(URL, "createObjectURL", { configurable: true, writable: true, value: creerUrl });
+    Object.defineProperty(URL, "revokeObjectURL", { configurable: true, writable: true, value: revoquerUrl });
+  });
+
+  function photo(id: number, ordre: number, annonceId = 7) {
+    return {
+      id,
+      annonceId,
+      ordre,
+      typeMime: "image/png",
+      taille: 10,
+      largeur: 64,
+      hauteur: 48,
+      contenu: `/api/annonces/${annonceId}/photos/${id}/contenu`,
+    };
+  }
+
+  const PNG = () => new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: "image/png" });
+
+  function image(nom: string, type = "image/png", taille = 10): File {
+    return new File([new Uint8Array(taille)], nom, { type });
+  }
+
+  async function choisir(titre: string, ...fichiers: File[]) {
+    // L'ajout n'est possible qu'une fois les photos existantes connues (places restantes).
+    await within(ligne(titre)).findByText(/^Photos \d \/ 5$/);
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText(`Photos à ajouter à ${titre}`), { target: { files: fichiers } });
+    });
+  }
+
+  it("affiche les photos privées, lues avec le jeton et affichées par une URL locale", async () => {
+    servir({
+      [MES_ANNONCES]: [[EN_ATTENTE]],
+      "GET /api/annonces/7/photos": [[photo(72, 2), photo(71, 1)]],
+      "GET /api/annonces/7/photos/71/contenu": [PNG()],
+      "GET /api/annonces/7/photos/72/contenu": [PNG()],
+    });
+    await afficherEspace();
+
+    const premiere = await screen.findByRole("img", { name: "Photo 1 de « Game Boy DMG-01 »" });
+    expect(premiere.getAttribute("src")).toMatch(/^blob:photo-/);
+    expect(await screen.findByRole("img", { name: "Photo 2 de « Game Boy DMG-01 »" })).toBeInTheDocument();
+    expect(requete).toHaveBeenCalledWith("/api/annonces/7/photos", expect.objectContaining({ authentifie: true }));
+    expect(requete).toHaveBeenCalledWith(
+      "/api/annonces/7/photos/71/contenu",
+      expect.objectContaining({ authentifie: true, reponse: "blob", signal: expect.any(AbortSignal) }),
+    );
+    // Aucune image chargee directement depuis l'API (le navigateur n'y joindrait pas le jeton).
+    expect(document.querySelector('img[src*="/api/"]')).toBeNull();
+    expect(ligne("Game Boy DMG-01")).toHaveTextContent("Photos 2 / 5");
+  });
+
+  it("affiche les photos d'une annonce refusée à son vendeur", async () => {
+    servir({
+      [MES_ANNONCES]: [[REFUSEE]],
+      "GET /api/annonces/9/photos": [[photo(91, 1, 9)]],
+      "GET /api/annonces/9/photos/91/contenu": [PNG()],
+    });
+    await afficherEspace();
+
+    expect(await screen.findByRole("img", { name: "Photo 1 de « Affiche Blade Runner »" })).toBeInTheDocument();
+  });
+
+  it("signale une image illisible sans casser la liste", async () => {
+    servir({
+      [MES_ANNONCES]: [[EN_ATTENTE]],
+      "GET /api/annonces/7/photos": [[photo(71, 1)]],
+      "GET /api/annonces/7/photos/71/contenu": [new Blob(["<html>"], { type: "text/html" })],
+    });
+    await afficherEspace();
+
+    expect(await screen.findByRole("img", { name: "Photo 1 de « Game Boy DMG-01 » : image indisponible" })).toBeInTheDocument();
+    expect(creerUrl).not.toHaveBeenCalled();
+  });
+
+  it("propose de recharger des photos indisponibles", async () => {
+    servir({
+      [MES_ANNONCES]: [[EN_ATTENTE]],
+      "GET /api/annonces/7/photos": [new ErreurApi("http", "Erreur du serveur Collector (503).", 503), [photo(71, 1)]],
+      "GET /api/annonces/7/photos/71/contenu": [PNG()],
+    });
+    await afficherEspace();
+
+    expect(await screen.findByText(/Photos indisponibles : Le stockage des photos est momentanément indisponible/)).toBeInTheDocument();
+    await cliquer(screen.getByRole("button", { name: "Recharger les photos de Game Boy DMG-01" }));
+
+    expect(await screen.findByRole("img", { name: "Photo 1 de « Game Boy DMG-01 »" })).toBeInTheDocument();
+  });
+
+  it("ajoute une photo à une annonce publiée, rafraîchit et explique son retour en attente", async () => {
+    const REPASSEE: Annonce = { ...PUBLIEE, statut: "EN_ATTENTE" };
+    servir({
+      [MES_ANNONCES]: [[PUBLIEE], [REPASSEE]],
+      "GET /api/annonces/8/photos": [[], [photo(81, 1, 8)]],
+      "POST /api/annonces/8/photos": [photo(81, 1, 8)],
+      "GET /api/annonces/8/photos/81/contenu": [PNG()],
+    });
+    await afficherEspace();
+    expect(ligne("Vinyle Homework")).toHaveTextContent(/elle quitte le catalogue jusqu'à sa nouvelle approbation/);
+
+    await choisir("Vinyle Homework", image("pochette.png"));
+
+    const envoi = appels("POST /api/annonces/8/photos");
+    expect(envoi).toHaveLength(1);
+    expect(envoi[0][1]).toMatchObject({ authentifie: true });
+    const formulaire = envoi[0][1]?.formulaire;
+    expect(formulaire).toBeInstanceOf(FormData);
+    expect(formulaire?.get("fichier")).toMatchObject({ type: "image/png" });
+    const statut = screen.getByRole("status");
+    expect(statut).toHaveTextContent("1 photo ajoutée à « Vinyle Homework ».");
+    expect(statut).toHaveTextContent(/repasse en attente de validation : toute photo doit être vérifiée par un administrateur/);
+    expect(statut).toHaveTextContent(/quitte le catalogue/);
+    // Statut et photos relus depuis le serveur.
+    expect(await screen.findByRole("img", { name: "Photo 1 de « Vinyle Homework »" })).toBeInTheDocument();
+    expect(ligne("Vinyle Homework")).toHaveTextContent("En attente de validation");
+    expect(appels(MES_ANNONCES)).toHaveLength(2);
+    expect(appels("GET /api/annonces/8/photos")).toHaveLength(2);
+  });
+
+  it("limite l'ajout à 5 photos par annonce", async () => {
+    servir({
+      [MES_ANNONCES]: [[EN_ATTENTE, PUBLIEE]],
+      "GET /api/annonces/7/photos": [[1, 2, 3, 4, 5].map((n) => photo(70 + n, n))],
+      "GET /api/annonces/8/photos": [[1, 2, 3, 4].map((n) => photo(80 + n, n, 8))],
+      "POST /api/annonces/8/photos": [photo(85, 5, 8)],
+    });
+    await afficherEspace();
+
+    expect(await within(ligne("Game Boy DMG-01")).findByText("Photos 5 / 5")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Ajouter des photos à Game Boy DMG-01" })).toBeDisabled();
+
+    await choisir("Vinyle Homework", image("a.png"), image("b.png"));
+
+    expect(appels("POST /api/annonces/8/photos")).toHaveLength(1);
+    expect(ligne("Vinyle Homework")).toHaveTextContent("5 photos maximum par annonce : 1 fichier n'a pas été ajouté.");
+  });
+
+  it("refuse un format non accepté sans requête", async () => {
+    servir({ [MES_ANNONCES]: [[EN_ATTENTE]] });
+    await afficherEspace();
+
+    await choisir("Game Boy DMG-01", image("anim.gif", "image/gif"));
+
+    expect(appels("POST /api/annonces/7/photos")).toHaveLength(0);
+    expect(ligne("Game Boy DMG-01")).toHaveTextContent("« anim.gif » n'est pas une image JPEG, PNG ou WebP.");
+  });
+
+  it.each([
+    ["403", new ErreurApi("interdit", "Action non autorisée pour ce compte.", 403), /droits de vendeur/, false],
+    ["409", new ErreurApi("http", "Erreur du serveur Collector (409).", 409), /déjà 5 photos/, false],
+    ["413", new ErreurApi("http", "Erreur du serveur Collector (413).", 413), /dépasse 5 Mo/, false],
+    ["503", new ErreurApi("http", "Erreur du serveur Collector (503).", 503), /momentanément indisponible/, false],
+    ["401", new ErreurApi("non-authentifie", "Connexion requise ou session expirée.", 401), /reconnecte-toi/i, true],
+    ["réseau", new ErreurApi("reseau", "Le serveur Collector est injoignable."), /a peut-être été ajoutée.*Actualise/, false],
+  ])("explique l'échec %s d'un ajout sans annoncer de réussite", async (_cas, erreur, message, reconnexion) => {
+    servir({ [MES_ANNONCES]: [[EN_ATTENTE]], "POST /api/annonces/7/photos": [erreur] });
+    await afficherEspace();
+
+    await choisir("Game Boy DMG-01", image("a.png"));
+
+    const alerte = screen.getByRole("alert");
+    expect(alerte).toHaveTextContent(message);
+    expect(alerte).not.toHaveTextContent(/Bearer|jeton/);
+    expect(within(alerte).queryByRole("button", { name: "Se reconnecter" }) !== null).toBe(reconnexion);
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("indique les photos déjà ajoutées quand un envoi multiple s'interrompt", async () => {
+    servir({
+      [MES_ANNONCES]: [[EN_ATTENTE]],
+      "POST /api/annonces/7/photos": [photo(71, 1), new ErreurApi("reseau", "Le serveur Collector est injoignable.")],
+    });
+    await afficherEspace();
+
+    await choisir("Game Boy DMG-01", image("a.png"), image("b.png"), image("c.png"));
+
+    // Arret a la coupure : c.png n'est pas tentee.
+    expect(appels("POST /api/annonces/7/photos")).toHaveLength(2);
+    expect(screen.getByRole("alert")).toHaveTextContent(/^1 photo ajoutée ; un envoi a échoué : Impossible de confirmer l'envoi/);
+  });
+
+  it("retire une photo après confirmation et rafraîchit l'annonce", async () => {
+    servir({
+      [MES_ANNONCES]: [[PUBLIEE], [{ ...PUBLIEE, statut: "EN_ATTENTE" }]],
+      "GET /api/annonces/8/photos": [[photo(81, 1, 8)], []],
+      "GET /api/annonces/8/photos/81/contenu": [PNG()],
+      "DELETE /api/annonces/8/photos/81": [undefined],
+    });
+    await afficherEspace();
+    await screen.findByRole("img", { name: "Photo 1 de « Vinyle Homework »" });
+
+    await cliquer(screen.getByRole("button", { name: "Retirer la photo 1 de Vinyle Homework" }));
+    await cliquer(screen.getByRole("button", { name: "Garder" }));
+    expect(appels("DELETE /api/annonces/8/photos/81")).toHaveLength(0);
+
+    await cliquer(screen.getByRole("button", { name: "Retirer la photo 1 de Vinyle Homework" }));
+    await cliquer(screen.getByRole("button", { name: "Confirmer le retrait" }));
+
+    expect(appels("DELETE /api/annonces/8/photos/81")[0][1]).toEqual({ methode: "DELETE", authentifie: true });
+    expect(screen.getByRole("status")).toHaveTextContent("Photo 1 retirée de « Vinyle Homework ». Ton annonce repasse en attente de validation");
+    expect(await within(ligne("Vinyle Homework")).findByText("Aucune photo pour le moment.")).toBeInTheDocument();
+    expect(ligne("Vinyle Homework")).toHaveTextContent("En attente de validation");
+    // L'image retiree n'est plus affichee : son URL locale est liberee.
+    expect(revoquerUrl).toHaveBeenCalledWith("blob:photo-1");
+  });
+
+  it("ne promet rien quand le retrait est coupé par le réseau", async () => {
+    servir({
+      [MES_ANNONCES]: [[EN_ATTENTE]],
+      "GET /api/annonces/7/photos": [[photo(71, 1)]],
+      "GET /api/annonces/7/photos/71/contenu": [PNG()],
+      "DELETE /api/annonces/7/photos/71": [new ErreurApi("reseau", "Le serveur Collector est injoignable.")],
+    });
+    await afficherEspace();
+
+    await cliquer(await screen.findByRole("button", { name: "Retirer la photo 1 de Game Boy DMG-01" }));
+    await cliquer(screen.getByRole("button", { name: "Confirmer le retrait" }));
+
+    const alerte = screen.getByRole("alert");
+    expect(alerte).toHaveTextContent(/il a peut-être été appliqué/);
+    expect(within(alerte).getByRole("button", { name: "Actualiser mes annonces" })).toBeInTheDocument();
+  });
+
+  it("bloque modification et suppression de l'annonce pendant l'envoi d'une photo", async () => {
+    const envoi = differee<unknown>();
+    servir({ [MES_ANNONCES]: [[EN_ATTENTE]], "POST /api/annonces/7/photos": [envoi.promesse] });
+    await afficherEspace();
+
+    await choisir("Game Boy DMG-01", image("a.png"));
+
+    expect(screen.getByRole("button", { name: "Modifier Game Boy DMG-01" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Supprimer Game Boy DMG-01" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Ajouter des photos à Game Boy DMG-01" })).toBeDisabled();
+    expect(ligne("Game Boy DMG-01")).toHaveTextContent("Envoi de la photo 1 sur 1…");
+
+    await act(async () => {
+      envoi.resoudre(photo(71, 1));
+      await envoi.promesse;
+    });
+    expect(screen.getByRole("button", { name: "Modifier Game Boy DMG-01" })).toBeEnabled();
+  });
+
+  it("libère les URL au démontage et ignore une image arrivée trop tard", async () => {
+    const tardive = differee<unknown>();
+    servir({
+      [MES_ANNONCES]: [[EN_ATTENTE]],
+      "GET /api/annonces/7/photos": [[photo(71, 1), photo(72, 2)]],
+      "GET /api/annonces/7/photos/71/contenu": [PNG()],
+      "GET /api/annonces/7/photos/72/contenu": [tardive.promesse],
+    });
+    const { unmount } = render(<Espace />);
+    await screen.findByRole("img", { name: "Photo 1 de « Game Boy DMG-01 »" });
+
+    unmount();
+    expect(revoquerUrl).toHaveBeenCalledWith("blob:photo-1");
+    // Lecture annulee au demontage.
+    const lecture = appels("GET /api/annonces/7/photos/72/contenu")[0][1];
+    expect(lecture?.signal?.aborted).toBe(true);
+
+    await act(async () => {
+      tardive.resoudre(PNG());
+      await tardive.promesse;
+    });
+    expect(creerUrl).toHaveBeenCalledTimes(1);
+  });
+
+  it("continue après un fichier refusé par le serveur et compte les photos ajoutées", async () => {
+    servir({
+      [MES_ANNONCES]: [[EN_ATTENTE]],
+      "POST /api/annonces/7/photos": [new ErreurApi("http", "Erreur du serveur Collector (422).", 422), photo(71, 1)],
+    });
+    await afficherEspace();
+
+    await choisir("Game Boy DMG-01", image("abimee.png"), image("nette.png"));
+
+    expect(appels("POST /api/annonces/7/photos")).toHaveLength(2);
+    expect(screen.getByRole("alert")).toHaveTextContent(/^1 photo ajoutée ; un envoi a échoué : Photo refusée : l'image est illisible/);
   });
 });

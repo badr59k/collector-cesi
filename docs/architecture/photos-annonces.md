@@ -84,6 +84,41 @@ Garanties :
 
 Un objet du bucket ne peut donc pas rester orphelin sans trace en base.
 
+## Frontend React
+
+Module `apps/frontend/src/lib/photos.ts`, branché sur le client HTTP commun (`api.ts`) :
+
+- `listerPhotos`, `ajouterPhoto`, `supprimerPhoto` et `chargerContenuPhoto`. Chaque réponse est vérifiée (annonce, position, type, taille) ; les chemins sont construits à partir d'identifiants entiers contrôlés, jamais à partir d'une URL renvoyée par le serveur. Le jeton ne part donc que vers l'API Collector ;
+- l'envoi utilise un `FormData` avec la seule partie `fichier`, sans `Content-Type` manuel : le navigateur ajoute la frontière multipart. Le nom du fichier local n'est pas transmis ;
+- le jeton est rafraîchi (`updateToken(30)`) avant chaque requête authentifiée, et aucun cookie n'est envoyé ;
+- les images privées sont lues par un `fetch` authentifié, puis affichées par une URL locale `blob:`. Une balise `<img>` ne pourrait pas joindre l'en-tête `Authorization`. Chaque URL est révoquée dès que l'image disparaît.
+
+Page **Vendre** : 0 à 5 photos, contrôlées avant envoi (format, 5 Mio, nombre) et prévisualisées. L'annonce est créée d'abord, puis les photos sont envoyées une par une. Si un envoi échoue :
+
+| Situation | Comportement |
+|---|---|
+| Fichier refusé par le serveur (`413`, `415`, `422`) | Marqué « Refusé » ; les photos suivantes sont envoyées |
+| Session, droits, stockage indisponible, `409` | Arrêt ; reprise des photos restantes sans recréer l'annonce |
+| Coupure réseau pendant un envoi | Photo « Envoi non confirmé ». Avant la reprise, la liste des photos est relue : la photo n'est renvoyée que si le serveur ne l'a pas |
+
+Une réussite complète n'est jamais annoncée tant qu'une photo n'est pas envoyée ; le vendeur peut aussi terminer sans les photos restantes, et la confirmation l'indique.
+
+Page **Mon espace** : photos de chaque annonce (tous statuts), ajout dans la limite de 5 et retrait après confirmation. Après chaque opération, les photos et le statut de l'annonce sont relus ; quand une annonce publiée ou refusée repasse en attente de validation, la page l'explique.
+
+Affichage (composants `src/components/Galerie.tsx`) :
+
+| Page | Photos affichées | Lecture |
+|---|---|---|
+| **Catalogue** | Première photo de chaque carte et de la dernière arrivée ; image « Sans photo » sinon | Publique, sans jeton |
+| **Fiche produit** | Galerie des 5 photos au plus : grande photo, boutons précédent / suivant, miniatures | Publique, sans jeton |
+| **Modération** | Même galerie dans l'aperçu, avant d'approuver ou de refuser | Jeton de l'administrateur |
+
+- Les images sont toujours lues par l'API puis affichées par une URL locale `blob:`, révoquée dès que l'image disparaît (changement d'annonce, aperçu masqué, page quittée). React ne connaît ni l'adresse ni les identifiants de MinIO.
+- Le catalogue ne lit jamais avec le jeton : une annonce redevenue privée renvoie `404` et la carte affiche « Photo indisponible ». Aucune image privée ne peut donc y apparaître.
+- Les photos d'une carte ne sont demandées qu'à l'approche de l'écran (`IntersectionObserver`). Deux affichages simultanés de la même photo publique partagent une seule requête (`src/lib/partage.ts`).
+- Une image illisible ou d'un type inattendu est remplacée par « Photo indisponible », sans bloquer la carte, la fiche ni la décision de modération.
+- Galerie au clavier : flèches gauche et droite, Début et Fin, quand le focus est dans la galerie.
+
 ## Configuration
 
 | Variable | Rôle | Valeur locale |

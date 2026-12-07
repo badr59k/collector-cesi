@@ -120,7 +120,8 @@ describe("Catalogue public", () => {
 
     expect(await screen.findByRole("heading", { level: 3, name: "Game Boy DMG-01" })).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(requete).toHaveBeenCalledTimes(2);
+    // Deux lectures du catalogue (les photos des cartes sont lues a part).
+    expect(requete.mock.calls.filter(([chemin]) => chemin === "/api/annonces")).toHaveLength(2);
   });
 
   it("trie par prix côté navigateur", async () => {
@@ -277,5 +278,131 @@ describe("Fiche d'une annonce", () => {
 
     expect(signal?.aborted).toBe(true);
     expect(await screen.findByRole("heading", { level: 1, name: "Game Boy DMG-01" })).toBeInTheDocument();
+  });
+});
+
+/* ---------- Photos ---------- */
+
+describe("Photos du catalogue et de la fiche", () => {
+  const creerUrl = vi.fn<(objet: Blob) => string>();
+  const revoquerUrl = vi.fn<(url: string) => void>();
+  const PNG = () => new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: "image/png" });
+
+  function photo(id: number, ordre: number, annonceId: number) {
+    return { id, annonceId, ordre, typeMime: "image/png", taille: 4, largeur: 64, hauteur: 48, contenu: `/api/annonces/${annonceId}/photos/${id}/contenu` };
+  }
+
+  /** Game Boy : 2 photos ; Vinyle : aucune ; Affiche : 1 photo. */
+  const PHOTOS = {
+    "/api/annonces/3/photos": [photo(32, 2, 3), photo(31, 1, 3)],
+    "/api/annonces/3/photos/31/contenu": PNG(),
+    "/api/annonces/3/photos/32/contenu": PNG(),
+    "/api/annonces/5/photos": [],
+    "/api/annonces/4/photos": [photo(41, 1, 4)],
+    "/api/annonces/4/photos/41/contenu": PNG(),
+  };
+
+  function carte(titre: string): HTMLElement {
+    return screen.getByRole("heading", { level: 3, name: titre }).closest("article") as HTMLElement;
+  }
+
+  function appels(chemin: string) {
+    return requete.mock.calls.filter(([c]) => c === chemin);
+  }
+
+  beforeEach(() => {
+    let numero = 0;
+    creerUrl.mockReset().mockImplementation(() => `blob:catalogue-${++numero}`);
+    revoquerUrl.mockReset();
+    Object.defineProperty(URL, "createObjectURL", { configurable: true, writable: true, value: creerUrl });
+    Object.defineProperty(URL, "revokeObjectURL", { configurable: true, writable: true, value: revoquerUrl });
+  });
+
+  it("affiche la première vraie photo de chaque carte, ou une image de remplacement", async () => {
+    servir({ "/api/annonces": [GAME_BOY, VINYLE, AFFICHE], ...PHOTOS });
+    render(<Accueil />);
+    await screen.findByRole("heading", { level: 3, name: "Game Boy DMG-01" });
+
+    await waitFor(() => expect(carte("Game Boy DMG-01").querySelector("img")).not.toBeNull());
+    await waitFor(() => expect(carte("Affiche Blade Runner").querySelector("img")).not.toBeNull());
+    expect(within(carte("Vinyle Homework")).getByText("Sans photo")).toBeInTheDocument();
+    expect(carte("Vinyle Homework").querySelector("img")).toBeNull();
+    // Premiere photo par position : la seconde photo du Game Boy n'est pas lue.
+    expect(appels("/api/annonces/3/photos/31/contenu")).toHaveLength(1);
+    expect(appels("/api/annonces/3/photos/32/contenu")).toHaveLength(0);
+    // Photo decorative dans le lien : le titre reste le nom accessible de la carte.
+    expect(carte("Game Boy DMG-01").querySelector("img")).toHaveAttribute("alt", "");
+    expect(carte("Game Boy DMG-01").querySelector("img")?.getAttribute("src")).toMatch(/^blob:catalogue-/);
+  });
+
+  it("lit toutes les photos du catalogue sans jeton, par l'API uniquement", async () => {
+    servir({ "/api/annonces": [GAME_BOY, AFFICHE], ...PHOTOS });
+    render(<Accueil />);
+    // Deux cartes, plus la derniere arrivee dans le bandeau.
+    await waitFor(() => expect(creerUrl).toHaveBeenCalledTimes(3));
+
+    expect(requete.mock.calls.every(([, options]) => options?.authentifie !== true)).toBe(true);
+    expect(requete.mock.calls.every(([chemin]) => chemin.startsWith("/api/annonces"))).toBe(true);
+    expect(document.querySelector('img[src^="http"]')).toBeNull();
+  });
+
+  it("ne lit qu'une fois les photos de la dernière arrivée, affichée deux fois", async () => {
+    servir({ "/api/annonces": [GAME_BOY, AFFICHE], ...PHOTOS });
+    render(<Accueil />);
+
+    // La derniere arrivee (Affiche, n° 4) apparait dans le bandeau et dans la grille.
+    await waitFor(() => expect(screen.getByRole("link", { name: "Voir la dernière arrivée : Affiche Blade Runner" }).querySelector("img")).not.toBeNull());
+    await waitFor(() => expect(carte("Affiche Blade Runner").querySelector("img")).not.toBeNull());
+    expect(appels("/api/annonces/4/photos")).toHaveLength(1);
+    expect(appels("/api/annonces/4/photos/41/contenu")).toHaveLength(1);
+  });
+
+  it("garde le catalogue utilisable quand une photo ne se charge pas", async () => {
+    servir({
+      "/api/annonces": [GAME_BOY, VINYLE, AFFICHE],
+      ...PHOTOS,
+      "/api/annonces/3/photos/31/contenu": new ErreurApi("reseau", "Le serveur Collector est injoignable."),
+      "/api/annonces/4/photos": new ErreurApi("http", "Erreur du serveur Collector (503).", 503),
+    });
+    render(<Accueil />);
+    await screen.findByRole("heading", { level: 3, name: "Game Boy DMG-01" });
+
+    expect(await within(carte("Game Boy DMG-01")).findByText("Photo indisponible")).toBeInTheDocument();
+    expect(await within(carte("Affiche Blade Runner")).findByText("Photo indisponible")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(carte("Game Boy DMG-01").querySelector("a")).toHaveAttribute("href", "#/article/3");
+
+    fireEvent.change(screen.getByLabelText("Trier"), { target: { value: "prix-croissant" } });
+    expect(titresDesCartes()).toEqual(["Vinyle Homework", "Game Boy DMG-01", "Affiche Blade Runner"]);
+  });
+
+  it("libère les URL des photos en quittant le catalogue", async () => {
+    servir({ "/api/annonces": [GAME_BOY, AFFICHE], ...PHOTOS });
+    const { unmount } = render(<Accueil />);
+    await waitFor(() => expect(creerUrl).toHaveBeenCalledTimes(3));
+
+    unmount();
+
+    expect(revoquerUrl.mock.calls.map(([url]) => url).sort()).toEqual(["blob:catalogue-1", "blob:catalogue-2", "blob:catalogue-3"]);
+  });
+
+  it("affiche la galerie de la fiche et la remplace quand l'annonce change", async () => {
+    servir({ "/api/annonces/3": GAME_BOY, "/api/annonces/5": VINYLE, ...PHOTOS });
+    window.location.hash = "#/article/3";
+    render(<App />);
+
+    expect(await screen.findByRole("img", { name: "Photo 1 sur 2 : Game Boy DMG-01" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Photo suivante" }));
+    expect(screen.getByRole("img", { name: "Photo 2 sur 2 : Game Boy DMG-01" })).toBeInTheDocument();
+    // La fiche reste celle de l'annonce : aucune donnee fictive ajoutee.
+    expect(screen.getByRole("heading", { level: 1, name: "Game Boy DMG-01" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Bientôt sur la fiche" }).closest("section")).not.toHaveTextContent(/photos/i);
+
+    allerA("#/article/5");
+
+    expect(await screen.findByText("Aucune photo pour cette annonce.")).toBeInTheDocument();
+    expect(screen.queryByRole("img", { name: /Game Boy/ })).not.toBeInTheDocument();
+    expect(revoquerUrl).toHaveBeenCalledTimes(2);
+    expect(requete.mock.calls.every(([, options]) => options?.authentifie !== true)).toBe(true);
   });
 });

@@ -181,14 +181,15 @@ const INCLINAISONS = [-1, 1.5, -0.5, 1, -1.5, 0.5];
  * identifiant) : pas de photo, de vendeur ni de frais de port tant que le back-end ne les
  * fournit pas.
  */
-export function CarteAnnonce({ annonce }: { annonce: Annonce }) {
+/** Carte du catalogue. `photo` : premiere photo de l'annonce ; image de remplacement sinon. */
+export function CarteAnnonce({ annonce, photo }: { annonce: Annonce; photo?: ReactNode }) {
   return (
     <article
       className="box carte card-tilt"
       style={{ transform: `rotate(${INCLINAISONS[annonce.id % INCLINAISONS.length]}deg)` }}
     >
       <a href={lienArticle(annonce.id)} className="carte-lien">
-        <Photo libelle="Photo à venir" format="4 / 3" />
+        {photo ?? <Photo libelle="Sans photo" format="4 / 3" />}
         <div className="carte-corps">
           <div className="row" style={{ "--gap": "6px" } as CSSProperties}>
             {/* Seules les annonces approuvees par la moderation sont publiees. */}

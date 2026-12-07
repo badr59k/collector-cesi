@@ -768,3 +768,74 @@ fieldset {
   background: var(--jaune);
   box-shadow: 4px 4px 0 var(--noir);
 }
+
+/* ---------- Photos des annonces ---------- */
+
+/* Vignettes : aperçu local avant envoi, ou image lue par l'API. */
+.vignettes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 12px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.vignette {
+  border: var(--bord);
+  background: var(--blanc);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.vignette img,
+.vignette .ph {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border-bottom: var(--bord);
+}
+
+.vignette-legende {
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+/* Photo d'annonce dans un cadre au format fixe : jamais déformée (object-fit). */
+.cadre-photo {
+  width: 100%;
+  background: var(--blanc);
+  overflow: hidden;
+}
+
+.cadre-photo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* Galerie de la fiche produit et de la modération. */
+.miniatures {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.miniature {
+  width: 72px;
+  padding: 0;
+  border: var(--bord);
+  background: var(--blanc);
+  cursor: pointer;
+}
+
+/* Miniature affichée : bordure rose et ombre portée (le contour reste réservé au focus clavier). */
+.miniature[aria-current="true"] {
+  border-color: var(--rose);
+  box-shadow: 4px 4px 0 var(--noir);
+}
