@@ -4,3 +4,6 @@
 
 # Faux positif historique : URL JDBC Keycloak, sans mot de passe.
 9d0ad245d1706f019dd64fc5d7509b67068fdf5c:infra/keycloak/compose.yml:generic-api-key:29
+
+# Faux positif : identifiant S3 chiffre avec Kubernetes Sealed Secrets.
+0dde6ce621782b8e502e13a94d5fb5fb83561c02:infra/k8s/base/annonces-service/sealed-secret-photos.yaml:generic-api-key:10
