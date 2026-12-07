@@ -151,3 +151,62 @@ describe("gestion des erreurs", () => {
     expect(`${erreur.message} ${String(erreur)} ${JSON.stringify(erreur)}`).not.toContain(JETON);
   });
 });
+
+describe("envoi de fichiers et contenu binaire", () => {
+  it("envoie un FormData tel quel, sans Content-Type manuel, avec le jeton rafraîchi", async () => {
+    const session = sessionConnectee();
+    const { api, fetch } = client({ session, reponse: reponseJson({ id: 1 }, 201) });
+    const formulaire = new FormData();
+    formulaire.append("fichier", new File([new Uint8Array([1, 2, 3])], "photo.png", { type: "image/png" }));
+
+    await expect(api.requete("/api/annonces/7/photos", { methode: "POST", authentifie: true, formulaire })).resolves.toEqual({ id: 1 });
+
+    const init = fetch.mock.calls[0][1];
+    expect(init?.body).toBe(formulaire);
+    expect(init?.credentials).toBe("omit");
+    // Le navigateur ajoute multipart/form-data avec la boundary : rien n'est impose ici.
+    expect(enTetes(fetch).has("Content-Type")).toBe(false);
+    expect(enTetes(fetch).get("Accept")).toBe("application/json");
+    expect(enTetes(fetch).get("Authorization")).toBe(`Bearer ${JETON}`);
+    expect(session.updateToken).toHaveBeenCalledWith(30);
+  });
+
+  it("refuse un corps JSON et un formulaire dans la même requête", async () => {
+    const { api, fetch } = client();
+
+    await expect(api.requete("/api/annonces", { methode: "POST", corps: {}, formulaire: new FormData() })).rejects.toThrow(TypeError);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("renvoie le contenu binaire avec l'en-tête Accept demandé", async () => {
+    const octets = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+    const { api, fetch } = client({ reponse: new Response(octets, { headers: { "Content-Type": "image/png" } }) });
+
+    const contenu = await api.requete<Blob>("/api/annonces/7/photos/3/contenu", {
+      authentifie: true,
+      reponse: "blob",
+      accepte: "image/png, image/webp",
+    });
+
+    expect(contenu.type).toBe("image/png");
+    expect(new Uint8Array(await contenu.arrayBuffer())).toEqual(octets);
+    expect(enTetes(fetch).get("Accept")).toBe("image/png, image/webp");
+  });
+
+  it("conserve le comportement JSON par défaut", async () => {
+    const { api, fetch } = client();
+
+    await expect(api.requete("/api/annonces")).resolves.toEqual({ ok: true });
+    expect(enTetes(fetch).get("Accept")).toBe("application/json");
+    expect(fetch.mock.calls[0][1]?.body).toBeUndefined();
+  });
+
+  it.each([409, 413, 415, 422, 503])("HTTP %i garde son statut pour un message adapté", async (statut) => {
+    const { api } = client({ reponse: new Response("", { status: statut }) });
+
+    const erreur = await erreurDe(api.requete("/api/annonces/7/photos", { methode: "POST", authentifie: true, formulaire: new FormData() }));
+
+    expect(erreur.type).toBe("http");
+    expect(erreur.statut).toBe(statut);
+  });
+});

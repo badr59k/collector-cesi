@@ -84,6 +84,27 @@ Garanties :
 
 Un objet du bucket ne peut donc pas rester orphelin sans trace en base.
 
+## Frontend React
+
+Module `apps/frontend/src/lib/photos.ts`, branché sur le client HTTP commun (`api.ts`) :
+
+- `listerPhotos`, `ajouterPhoto`, `supprimerPhoto` et `chargerContenuPhoto`. Chaque réponse est vérifiée (annonce, position, type, taille) ; les chemins sont construits à partir d'identifiants entiers contrôlés, jamais à partir d'une URL renvoyée par le serveur. Le jeton ne part donc que vers l'API Collector ;
+- l'envoi utilise un `FormData` avec la seule partie `fichier`, sans `Content-Type` manuel : le navigateur ajoute la frontière multipart. Le nom du fichier local n'est pas transmis ;
+- le jeton est rafraîchi (`updateToken(30)`) avant chaque requête authentifiée, et aucun cookie n'est envoyé ;
+- les images privées sont lues par un `fetch` authentifié, puis affichées par une URL locale `blob:`. Une balise `<img>` ne pourrait pas joindre l'en-tête `Authorization`. Chaque URL est révoquée dès que l'image disparaît.
+
+Page **Vendre** : 0 à 5 photos, contrôlées avant envoi (format, 5 Mio, nombre) et prévisualisées. L'annonce est créée d'abord, puis les photos sont envoyées une par une. Si un envoi échoue :
+
+| Situation | Comportement |
+|---|---|
+| Fichier refusé par le serveur (`413`, `415`, `422`) | Marqué « Refusé » ; les photos suivantes sont envoyées |
+| Session, droits, stockage indisponible, `409` | Arrêt ; reprise des photos restantes sans recréer l'annonce |
+| Coupure réseau pendant un envoi | Photo « Envoi non confirmé ». Avant la reprise, la liste des photos est relue : la photo n'est renvoyée que si le serveur ne l'a pas |
+
+Une réussite complète n'est jamais annoncée tant qu'une photo n'est pas envoyée ; le vendeur peut aussi terminer sans les photos restantes, et la confirmation l'indique.
+
+Page **Mon espace** : photos de chaque annonce (tous statuts), ajout dans la limite de 5 et retrait après confirmation. Après chaque opération, les photos et le statut de l'annonce sont relus ; quand une annonce publiée ou refusée repasse en attente de validation, la page l'explique.
+
 ## Configuration
 
 | Variable | Rôle | Valeur locale |

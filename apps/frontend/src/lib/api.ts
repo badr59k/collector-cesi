@@ -9,6 +9,7 @@ import { keycloak } from "./keycloak";
  *   dans l'en-tete Authorization. Le jeton n'est jamais journalise, stocke ni renvoye
  *   dans un message d'erreur.
  * - Aucun cookie n'est envoye (credentials "omit") : l'API est stateless.
+ * - Corps JSON (`corps`) ou multipart (`formulaire`) ; reponse JSON/texte, ou binaire (`reponse: "blob"`).
  */
 
 export const URL_API_PAR_DEFAUT = "http://localhost:18080";
@@ -41,6 +42,15 @@ export type OptionsRequete = {
   methode?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   /** Corps envoye en JSON. */
   corps?: unknown;
+  /**
+   * Corps multipart/form-data (envoi de fichiers). Le Content-Type n'est pas defini ici : le
+   * navigateur l'ajoute avec la frontiere (boundary) des parties. Exclusif de `corps`.
+   */
+  formulaire?: FormData;
+  /** "blob" : contenu binaire (image) renvoye tel quel. Par defaut : JSON, ou texte brut. */
+  reponse?: "json" | "blob";
+  /** Valeur de l'en-tete Accept ; "application/json" par defaut. */
+  accepte?: string;
   /** Envoie le jeton Keycloak. Faux par defaut : seuls les appels qui en ont besoin le portent. */
   authentifie?: boolean;
   signal?: AbortSignal;
@@ -85,14 +95,21 @@ export function creerClientApi(configuration: {
       throw new TypeError(`Chemin d'API invalide : ${chemin}`);
     }
 
-    const enTetes = new Headers({ Accept: "application/json" });
+    if (options.corps !== undefined && options.formulaire !== undefined) {
+      throw new TypeError("Une requete ne peut pas avoir a la fois un corps JSON et un formulaire.");
+    }
+
+    const enTetes = new Headers({ Accept: options.accepte ?? "application/json" });
     if (options.authentifie) {
       enTetes.set("Authorization", await enTeteAutorisation());
     }
-    let corps: string | undefined;
+    let corps: string | FormData | undefined;
     if (options.corps !== undefined) {
       enTetes.set("Content-Type", "application/json");
       corps = JSON.stringify(options.corps);
+    } else if (options.formulaire !== undefined) {
+      // Pas de Content-Type : le navigateur ecrit multipart/form-data avec sa boundary.
+      corps = options.formulaire;
     }
 
     let reponse: Response;
@@ -123,6 +140,9 @@ export function creerClientApi(configuration: {
     }
     if (reponse.status === 204) {
       return undefined as T;
+    }
+    if (options.reponse === "blob") {
+      return (await reponse.blob()) as T;
     }
     const typeContenu = reponse.headers.get("Content-Type") ?? "";
     return (typeContenu.includes("application/json") ? await reponse.json() : await reponse.text()) as T;

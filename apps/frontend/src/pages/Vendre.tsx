@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { Page, Photo } from "../components/Layout";
 import { ErreurApi } from "../lib/api";
 import {
@@ -11,6 +11,17 @@ import {
   type SaisieAnnonce,
 } from "../lib/annonces";
 import { keycloak } from "../lib/keycloak";
+import {
+  ACCEPT_PHOTOS,
+  ajouterPhoto,
+  erreurPhoto,
+  estFichierRefuse,
+  formaterTaille,
+  listerPhotos,
+  PHOTOS_MAX,
+  TAILLE_PHOTO_MAX,
+  trierSelection,
+} from "../lib/photos";
 import { calculerCommission, formaterPrix, TAUX_COMMISSION } from "../lib/regles";
 import { lien } from "../lib/router";
 import { ecart } from "../lib/style";
@@ -21,6 +32,34 @@ type ChampSaisie = keyof SaisieAnnonce;
 
 /** Erreur d'envoi a afficher : message fixe, jamais de jeton ni de detail technique. */
 type ErreurEnvoi = { message: string; reconnexion: boolean };
+
+/**
+ * Etat d'une photo choisie :
+ * - pret : a envoyer ;
+ * - envoi : requete en cours ;
+ * - envoye : enregistree par le serveur (201 confirme) ;
+ * - refuse : refusee par le serveur (taille, format, image illisible), inutile de la renvoyer ;
+ * - incertain : coupure pendant l'envoi, la photo a peut-etre ete enregistree. Verifie avant
+ *   toute nouvelle tentative, pour ne jamais l'ajouter deux fois.
+ */
+type EtatPhoto = "pret" | "envoi" | "envoye" | "refuse" | "incertain";
+
+/** Photo choisie, avec son URL d'apercu locale (blob:), revoquee des qu'elle ne sert plus. */
+type PhotoChoisie = { cle: number; fichier: File; apercu: string; etat: EtatPhoto; motif?: string };
+
+const LIBELLES_ETAT: Record<EtatPhoto, string> = {
+  pret: "Prête à envoyer",
+  envoi: "Envoi en cours…",
+  envoye: "Envoyée",
+  refuse: "Refusée",
+  incertain: "Envoi non confirmé",
+};
+
+function revoquer(photos: readonly PhotoChoisie[]) {
+  for (const photo of photos) {
+    URL.revokeObjectURL(photo.apercu);
+  }
+}
 
 function erreurEnvoi(erreur: unknown): ErreurEnvoi {
   if (erreur instanceof ErreurApi) {
@@ -42,14 +81,85 @@ function erreurEnvoi(erreur: unknown): ErreurEnvoi {
   return { message: "Une erreur inattendue est survenue. Ton annonce n'a pas été envoyée : réessaie.", reconnexion: false };
 }
 
+/**
+ * Envoie les photos pretes une par une vers une annonce deja creee ; `afficher` recoit la liste
+ * a chaque changement d'etat. S'arrete a la premiere erreur qui n'est pas propre au fichier
+ * (session, droits, reseau, serveur) : la reprise repart de cette photo, sans recreer l'annonce.
+ */
+async function envoyerPhotosUneParUne(
+  annonceId: number,
+  photos: readonly PhotoChoisie[],
+  afficher: (photos: PhotoChoisie[]) => void,
+): Promise<{ erreur: ErreurEnvoi | null; toutesEnvoyees: boolean }> {
+  let liste = [...photos];
+  const maj = (cle: number, changement: Partial<PhotoChoisie>) => {
+    liste = liste.map((p) => (p.cle === cle ? { ...p, ...changement } : p));
+    afficher(liste);
+  };
+
+  // Reprise apres une coupure : la photo non confirmee a-t-elle ete enregistree ?
+  const incertaine = liste.find((p) => p.etat === "incertain");
+  if (incertaine) {
+    let surServeur: number;
+    try {
+      surServeur = (await listerPhotos(annonceId, { authentifie: true })).length;
+    } catch (e) {
+      const { message, reconnexion } = erreurPhoto(e, "lecture");
+      return { erreur: { message: `Vérification des photos déjà envoyées impossible. ${message}`, reconnexion }, toutesEnvoyees: false };
+    }
+    // Envois sequentiels : seule la photo non confirmee peut expliquer une photo de plus.
+    const confirmees = liste.filter((p) => p.etat === "envoye").length;
+    maj(incertaine.cle, { etat: surServeur > confirmees ? "envoye" : "pret" });
+  }
+
+  for (const photo of liste.filter((p) => p.etat === "pret")) {
+    maj(photo.cle, { etat: "envoi", motif: undefined });
+    try {
+      await ajouterPhoto(annonceId, photo.fichier);
+      maj(photo.cle, { etat: "envoye" });
+    } catch (e) {
+      const probleme = erreurPhoto(e, "ajout");
+      if (estFichierRefuse(e)) {
+        // Refus propre a ce fichier : les photos suivantes sont tout de meme envoyees.
+        maj(photo.cle, { etat: "refuse", motif: probleme.message });
+        continue;
+      }
+      maj(photo.cle, { etat: probleme.incertain ? "incertain" : "pret" });
+      return { erreur: { message: probleme.message, reconnexion: probleme.reconnexion }, toutesEnvoyees: false };
+    }
+  }
+
+  if (liste.some((p) => p.etat === "refuse")) {
+    return {
+      erreur: { message: "Certaines photos ont été refusées par le serveur. Retire-les, ou termine sans elles.", reconnexion: false },
+      toutesEnvoyees: false,
+    };
+  }
+  return { erreur: null, toutesEnvoyees: true };
+}
+
 export function Vendre() {
   const [saisie, setSaisie] = useState<SaisieAnnonce>(SAISIE_VIDE);
   const [touches, setTouches] = useState<Partial<Record<ChampSaisie, boolean>>>({});
   const [envoiEnCours, setEnvoiEnCours] = useState(false);
   const [erreur, setErreur] = useState<ErreurEnvoi | null>(null);
   const [creee, setCreee] = useState<Annonce | null>(null);
+  // Vrai quand l'envoi est termine (toutes les photos traitees, ou abandon des restantes).
+  const [termine, setTermine] = useState(false);
+  const [photos, setPhotos] = useState<PhotoChoisie[]>([]);
+  const [refusSelection, setRefusSelection] = useState<string[]>([]);
+  const [erreurPhotos, setErreurPhotos] = useState<ErreurEnvoi | null>(null);
   // Verrou synchrone : un double clic ne peut pas lancer deux creations avant le rendu suivant.
   const envoiVerrouille = useRef(false);
+  const champPhotos = useRef<HTMLInputElement>(null);
+  const prochaineCle = useRef(1);
+
+  // Apercus encore affiches au demontage de la page : leurs URL locales sont liberees.
+  const photosCourantes = useRef(photos);
+  useEffect(() => {
+    photosCourantes.current = photos;
+  });
+  useEffect(() => () => revoquer(photosCourantes.current), []);
 
   const { annonce, erreurs } = validerSaisie(saisie);
   // Prix lu des que sa saisie est valide, meme si le reste du formulaire ne l'est pas encore.
@@ -71,31 +181,95 @@ export function Vendre() {
     return touches[champ] ? erreurs[champ] : undefined;
   }
 
-  async function soumettre(evenement: FormEvent<HTMLFormElement>) {
-    evenement.preventDefault();
-    if (!annonce || envoiVerrouille.current) {
+  function choisirPhotos(evenement: ChangeEvent<HTMLInputElement>) {
+    const selection = Array.from(evenement.target.files ?? []);
+    // Champ vide apres lecture : le meme fichier peut etre choisi a nouveau apres un retrait.
+    evenement.target.value = "";
+    if (selection.length === 0 || envoiVerrouille.current) return;
+    const { acceptes, refus } = trierSelection(selection, PHOTOS_MAX - photos.length);
+    const nouvelles = acceptes.map((fichier) => ({
+      cle: prochaineCle.current++,
+      fichier,
+      apercu: URL.createObjectURL(fichier),
+      etat: "pret" as const,
+    }));
+    setPhotos((precedentes) => [...precedentes, ...nouvelles]);
+    setRefusSelection(refus);
+  }
+
+  function retirerPhoto(cle: number) {
+    if (envoiVerrouille.current) return;
+    const photo = photos.find((p) => p.cle === cle);
+    // Une photo envoyee ne se retire que depuis Mon espace (suppression sur le serveur).
+    if (!photo || photo.etat === "envoye") return;
+    URL.revokeObjectURL(photo.apercu);
+    setPhotos((precedentes) => precedentes.filter((p) => p.cle !== cle));
+    setRefusSelection([]);
+    setErreurPhotos(null);
+  }
+
+  /** Envoie les photos restantes ; termine l'envoi seulement si aucune photo ne reste a traiter. */
+  async function envoyerPhotos(cible: Annonce) {
+    const { erreur: probleme, toutesEnvoyees } = await envoyerPhotosUneParUne(cible.id, photos, setPhotos);
+    if (probleme) {
+      setErreurPhotos(probleme);
+    } else if (toutesEnvoyees) {
+      setTermine(true);
+    }
+  }
+
+  async function soumettre(evenement?: FormEvent<HTMLFormElement>) {
+    evenement?.preventDefault();
+    if (envoiVerrouille.current) return;
+    if (!creee && !annonce) {
       setTouches({ titre: true, description: true, prix: true });
       return;
     }
     envoiVerrouille.current = true;
     setEnvoiEnCours(true);
     setErreur(null);
+    setErreurPhotos(null);
     try {
-      setCreee(await creerAnnonce(annonce));
-      setSaisie(SAISIE_VIDE);
-      setTouches({});
-    } catch (e) {
-      setErreur(erreurEnvoi(e));
+      // Annonce deja creee (reprise des photos) : elle n'est jamais recreee.
+      let cible = creee;
+      if (!cible && annonce) {
+        try {
+          cible = await creerAnnonce(annonce);
+        } catch (e) {
+          setErreur(erreurEnvoi(e));
+          return;
+        }
+        setCreee(cible);
+        setSaisie(SAISIE_VIDE);
+        setTouches({});
+      }
+      if (cible) {
+        await envoyerPhotos(cible);
+      }
     } finally {
       envoiVerrouille.current = false;
       setEnvoiEnCours(false);
     }
   }
 
+  /** Abandonne les photos non envoyees : l'annonce reste creee, avec les photos deja envoyees. */
+  function terminerSansLesRestantes() {
+    if (envoiVerrouille.current) return;
+    setErreurPhotos(null);
+    setTermine(true);
+  }
+
   function nouvelleAnnonce() {
+    revoquer(photos);
+    setPhotos([]);
+    setRefusSelection([]);
+    setErreurPhotos(null);
     setCreee(null);
+    setTermine(false);
     setErreur(null);
   }
+
+  const photosEnvoyees = photos.filter((p) => p.etat === "envoye").length;
 
   return (
     <Page>
@@ -110,8 +284,18 @@ export function Vendre() {
           Chaque annonce est vérifiée par un administrateur avant d'apparaître dans le catalogue.
         </p>
 
-        {creee ? (
-          <Confirmation annonce={creee} onNouvelle={nouvelleAnnonce} />
+        {creee && termine ? (
+          <Confirmation annonce={creee} photosEnvoyees={photosEnvoyees} photosNonEnvoyees={photos.length - photosEnvoyees} onNouvelle={nouvelleAnnonce} />
+        ) : creee ? (
+          <EnvoiPhotos
+            annonce={creee}
+            photos={photos}
+            envoiEnCours={envoiEnCours}
+            erreur={erreurPhotos}
+            onReprendre={() => void soumettre()}
+            onRetirer={retirerPhoto}
+            onTerminer={terminerSansLesRestantes}
+          />
         ) : (
           <form className="split" noValidate onSubmit={(e) => void soumettre(e)} aria-busy={envoiEnCours}>
             <div className="main stack" style={ecart(28)}>
@@ -209,6 +393,75 @@ export function Vendre() {
                 </p>
               </section>
 
+              <section className="box pad stack" style={ecart(14)} aria-labelledby="etape-photos">
+                <h2 id="etape-photos" className="disp titre-s">
+                  3. Photos <span className="mono-b petit">(facultatif)</span>
+                </h2>
+                <p id="aide-photos" className="aide" style={{ margin: 0 }}>
+                  Jusqu'à {PHOTOS_MAX} photos JPEG, PNG ou WebP, {formaterTaille(TAILLE_PHOTO_MAX)} maximum chacune. Elles sont envoyées
+                  juste après la création de l'annonce.
+                </p>
+                <div className="row" style={ecart(10)}>
+                  <button
+                    type="button"
+                    className="btn btn-blanc"
+                    onClick={() => champPhotos.current?.click()}
+                    disabled={envoiEnCours || photos.length >= PHOTOS_MAX}
+                    aria-describedby="aide-photos compte-photos"
+                  >
+                    Choisir des photos
+                  </button>
+                  <span id="compte-photos" className="mono-b petit">
+                    {photos.length} / {PHOTOS_MAX} photos
+                  </span>
+                  <input
+                    ref={champPhotos}
+                    type="file"
+                    accept={ACCEPT_PHOTOS}
+                    multiple
+                    hidden
+                    aria-label="Photos de l'annonce"
+                    onChange={choisirPhotos}
+                    disabled={envoiEnCours || photos.length >= PHOTOS_MAX}
+                  />
+                </div>
+                <div aria-live="polite">
+                  {refusSelection.length > 0 ? (
+                    <ul className="mono-b petit stack" style={{ listStyle: "none", margin: 0, padding: 0, ...ecart(4) }}>
+                      {refusSelection.map((message) => (
+                        <li key={message}>
+                          <span className="bg-noir" style={{ display: "inline-block", padding: "2px 8px" }}>
+                            {message}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </div>
+                {photos.length > 0 ? (
+                  <ul className="vignettes" aria-label="Photos choisies">
+                    {photos.map((photo, index) => (
+                      <li key={photo.cle} className="vignette">
+                        <img src={photo.apercu} alt={`Aperçu de la photo ${index + 1} : ${photo.fichier.name}`} />
+                        <div className="vignette-legende">
+                          <span>{photo.fichier.name}</span>
+                          <span className="mono petit">{formaterTaille(photo.fichier.size)}</span>
+                          <button
+                            type="button"
+                            className="btn btn-s btn-blanc"
+                            onClick={() => retirerPhoto(photo.cle)}
+                            disabled={envoiEnCours}
+                            aria-label={`Retirer ${photo.fichier.name}`}
+                          >
+                            Retirer
+                          </button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </section>
+
               <section className="flat pad" style={{ borderStyle: "dashed" }} aria-labelledby="a-venir">
                 <h2 id="a-venir" className="disp titre-s" style={{ marginBottom: 10 }}>
                   Bientôt disponible
@@ -217,7 +470,6 @@ export function Vendre() {
                   Ces informations ne peuvent pas encore être ajoutées à une annonce :
                 </p>
                 <ul className="mono-b stack" style={{ listStyle: "none", margin: 0, padding: 0, ...ecart(6) }}>
-                  <li>Photos</li>
                   <li>Boutique, rayon et état de l'objet</li>
                   <li>Frais de port et livraison</li>
                 </ul>
@@ -289,7 +541,15 @@ export function Vendre() {
                 <h2 id="apercu" className="mono-b petit" style={{ marginBottom: 10 }}>
                   Aperçu dans le catalogue
                 </h2>
-                <Photo libelle="Photo à venir" format="4 / 3" style={{ border: "var(--bord)" }} />
+                {photos.length > 0 ? (
+                  <img
+                    src={photos[0].apercu}
+                    alt="Première photo de ton annonce"
+                    style={{ display: "block", width: "100%", aspectRatio: "4 / 3", objectFit: "cover", border: "var(--bord)" }}
+                  />
+                ) : (
+                  <Photo libelle="Sans photo" format="4 / 3" style={{ border: "var(--bord)" }} />
+                )}
                 <div className="stack" style={{ paddingTop: 10, ...ecart(6) }}>
                   <span className="tag tag-blanc" style={{ alignSelf: "flex-start" }}>
                     En attente de validation
@@ -320,7 +580,120 @@ function MessageChamp({ id, message }: { id: string; message: string | undefined
   );
 }
 
-function Confirmation({ annonce, onNouvelle }: { annonce: Annonce; onNouvelle: () => void }) {
+/**
+ * Annonce creee, photos en cours d'envoi ou a reprendre. Le formulaire n'est plus propose :
+ * une nouvelle soumission ne peut pas creer une seconde annonce.
+ */
+function EnvoiPhotos({
+  annonce,
+  photos,
+  envoiEnCours,
+  erreur,
+  onReprendre,
+  onRetirer,
+  onTerminer,
+}: {
+  annonce: Annonce;
+  photos: readonly PhotoChoisie[];
+  envoiEnCours: boolean;
+  erreur: ErreurEnvoi | null;
+  onReprendre: () => void;
+  onRetirer: (cle: number) => void;
+  onTerminer: () => void;
+}) {
+  const envoyees = photos.filter((p) => p.etat === "envoye").length;
+  const aReprendre = photos.some((p) => p.etat === "pret" || p.etat === "incertain");
+  const enCours = photos.findIndex((p) => p.etat === "envoi");
+  const restantes = photos.some((p) => p.etat !== "envoye");
+
+  return (
+    <section className="box bg-rose pad stack" style={{ maxWidth: 860, ...ecart(16) }} aria-labelledby="envoi-photos" aria-busy={envoiEnCours}>
+      <h2 id="envoi-photos" className="disp titre-m">
+        Annonce n° {annonce.id} créée<span className="point">.</span>
+      </h2>
+      <p>
+        <strong>« {annonce.titre} »</strong> est enregistrée et en attente de validation. Ses photos sont envoyées une par une :{" "}
+        <strong data-testid="photos-envoyees">
+          {envoyees} sur {photos.length}
+        </strong>{" "}
+        envoyée{envoyees > 1 ? "s" : ""}.
+      </p>
+      <p aria-live="polite" className="mono-b petit">
+        {enCours >= 0 ? `Envoi de la photo ${enCours + 1} sur ${photos.length}…` : ""}
+      </p>
+
+      <ul className="vignettes" aria-label="Envoi des photos">
+        {photos.map((photo, index) => (
+          <li key={photo.cle} className="vignette">
+            <img src={photo.apercu} alt={`Photo ${index + 1} : ${photo.fichier.name}`} />
+            <div className="vignette-legende">
+              <span>{photo.fichier.name}</span>
+              <span className={photo.etat === "envoye" ? "tag" : photo.etat === "pret" || photo.etat === "envoi" ? "tag tag-blanc" : "tag tag-rose"}>
+                {LIBELLES_ETAT[photo.etat]}
+              </span>
+              {photo.motif ? <span className="mono petit">{photo.motif}</span> : null}
+              {photo.etat === "pret" || photo.etat === "refuse" ? (
+                <button
+                  type="button"
+                  className="btn btn-s btn-blanc"
+                  onClick={() => onRetirer(photo.cle)}
+                  disabled={envoiEnCours}
+                  aria-label={`Retirer ${photo.fichier.name}`}
+                >
+                  Retirer
+                </button>
+              ) : null}
+            </div>
+          </li>
+        ))}
+      </ul>
+
+      {erreur && !envoiEnCours ? (
+        <div role="alert" className="box" style={{ padding: "12px 14px", background: "var(--blanc)" }}>
+          <p style={{ fontWeight: 700 }}>{erreur.message}</p>
+          <p style={{ marginTop: 6 }}>
+            L'annonce n° {annonce.id} est bien créée : la reprise n'envoie que les photos restantes, sans créer de nouvelle annonce.
+          </p>
+          {erreur.reconnexion ? (
+            <button
+              type="button"
+              className="btn btn-blanc"
+              style={{ marginTop: 10 }}
+              onClick={() => {
+                void keycloak.login({ redirectUri: `${window.location.origin}${window.location.pathname}${lien("espace")}` });
+              }}
+            >
+              Se reconnecter
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
+      <div className="row" style={ecart(12)}>
+        {aReprendre ? (
+          <button type="button" className="btn btn-plein" onClick={onReprendre} disabled={envoiEnCours}>
+            {envoiEnCours ? "Envoi en cours…" : "Reprendre l'envoi des photos"}
+          </button>
+        ) : null}
+        <button type="button" className="btn btn-blanc" onClick={onTerminer} disabled={envoiEnCours}>
+          {restantes ? "Terminer sans les photos restantes" : "Terminer"}
+        </button>
+      </div>
+    </section>
+  );
+}
+
+function Confirmation({
+  annonce,
+  photosEnvoyees,
+  photosNonEnvoyees,
+  onNouvelle,
+}: {
+  annonce: Annonce;
+  photosEnvoyees: number;
+  photosNonEnvoyees: number;
+  onNouvelle: () => void;
+}) {
   return (
     <section role="status" className="box bg-rose pad stack" style={{ maxWidth: 760, ...ecart(16) }} aria-labelledby="annonce-envoyee">
       <h2 id="annonce-envoyee" className="disp titre-m">
@@ -338,10 +711,22 @@ function Confirmation({ annonce, onNouvelle }: { annonce: Annonce; onNouvelle: (
         <dt className="mono-b petit" style={{ padding: "10px 14px", borderRight: "var(--bord)" }}>
           Statut
         </dt>
-        <dd style={{ margin: 0, padding: "10px 14px" }}>
+        <dd style={{ margin: 0, padding: "10px 14px", borderBottom: "var(--bord)" }}>
           <span className="tag">{annonce.statut}</span>
         </dd>
+        <dt className="mono-b petit" style={{ padding: "10px 14px", borderRight: "var(--bord)" }}>
+          Photos
+        </dt>
+        <dd style={{ margin: 0, padding: "10px 14px" }} data-testid="photos-confirmees">
+          {photosEnvoyees === 0 ? "Aucune" : `${photosEnvoyees} envoyée${photosEnvoyees > 1 ? "s" : ""}`}
+        </dd>
       </dl>
+      {photosNonEnvoyees > 0 ? (
+        <p className="box" style={{ padding: "10px 14px", background: "var(--blanc)", fontWeight: 700 }}>
+          {photosNonEnvoyees} photo{photosNonEnvoyees > 1 ? "s n'ont" : " n'a"} pas été ajoutée{photosNonEnvoyees > 1 ? "s" : ""}. Tu peux
+          compléter les photos depuis Mon espace.
+        </p>
+      ) : null}
       <p>
         Ton annonce est <strong>en attente de validation</strong>. Elle doit être approuvée par un administrateur Collector avant
         d'apparaître dans le catalogue : elle n'y est pas encore visible.
@@ -350,6 +735,9 @@ function Confirmation({ annonce, onNouvelle }: { annonce: Annonce; onNouvelle: (
         <button type="button" className="btn" onClick={onNouvelle}>
           Créer une autre annonce
         </button>
+        <a href={lien("espace")} className="btn btn-blanc">
+          Mon espace vendeur
+        </a>
         <a href={lien("accueil")} className="btn btn-blanc">
           Retour au catalogue
         </a>
